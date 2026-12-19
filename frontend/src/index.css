@@ -1,0 +1,270 @@
+@import "tailwindcss";
+
+:root {
+  --dd-yellow: #F7FE53;
+  --dd-yellow-soft: #FAF98A;
+  --dd-blue: #227DFF;
+  --dd-blue-deep: #1562D8;
+  --dd-blue-dark: #0D4299;
+  --dd-blue-border: #0F479E;
+  --dd-paper-blue: #3FA2FF;
+  --dd-paper-blue-light: #5BB2FF;
+  --dd-mint: #B8FFF7;
+  --dd-mint-soft: #CCFDF7;
+  --dd-cream: #FFFDF4;
+  --dd-ink: #111827;
+  --dd-ink-soft: #374151;
+  --dd-quote-ink: #9A2B00;
+  --dd-shadow-ink: #0B2559;
+}
+
+@layer base {
+  html {
+    background-color: var(--dd-yellow);
+    color: var(--dd-ink);
+    font-family: "Plus Jakarta Sans", system-ui, -apple-system, sans-serif;
+    scroll-behavior: smooth;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
+
+  body {
+    margin: 0;
+    min-height: 100vh;
+    background-color: var(--dd-yellow);
+    background-image: radial-gradient(rgba(17, 24, 39, 0.065) 1px, transparent 1px);
+    background-size: 26px 26px;
+    color: var(--dd-ink);
+    overflow-x: hidden;
+  }
+
+  *:focus-visible {
+    outline: 3px solid var(--dd-shadow-ink);
+    outline-offset: 2px;
+  }
+}
+
+/* Expressive typography matching reference sketches */
+.font-hand {
+  font-family: "Caveat", cursive;
+  letter-spacing: 0.01em;
+}
+
+.font-note {
+  font-family: "Patrick Hand", cursive;
+}
+
+/* Native 3024x1964 (and 1512x982 @2x Retina) responsive container */
+.dd-shell {
+  width: 100%;
+  max-width: 1460px;
+  margin-left: auto;
+  margin-right: auto;
+  padding-left: clamp(1rem, 3.5vw, 3.25rem);
+  padding-right: clamp(1rem, 3.5vw, 3.25rem);
+}
+
+@media (min-width: 2200px) {
+  html {
+    font-size: 19px;
+  }
+  .dd-shell {
+    max-width: 2180px;
+    padding-left: 5rem;
+    padding-right: 5rem;
+  }
+}
+
+@layer components {
+  /* Signature Blue Editorial Containers */
+  .dd-blue-panel {
+    background-color: var(--dd-blue);
+    border: 2px solid var(--dd-blue-border);
+    border-radius: 10px;
+    box-shadow: 7px 7px 0px rgba(11, 37, 89, 0.22);
+    color: #ffffff;
+  }
+
+  .dd-blue-pill {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    background-color: var(--dd-blue);
+    border: 2px solid var(--dd-blue-border);
+    border-radius: 10px;
+    box-shadow: 4px 4px 0px rgba(11, 37, 89, 0.22);
+    color: var(--dd-yellow);
+    padding: 0.45rem 2.25rem;
+  }
+
+  .dd-paper-card {
+    background-color: var(--dd-cream);
+    border: 2px solid var(--dd-ink);
+    border-radius: 10px;
+    box-shadow: 5px 5px 0px rgba(17, 24, 39, 0.16);
+    color: var(--dd-ink);
+  }
+
+  /* Primary Buttons */
+  .dd-btn-primary {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 0.5rem;
+    background-color: var(--dd-blue);
+    color: #ffffff;
+    font-weight: 700;
+    border: 2px solid var(--dd-shadow-ink);
+    border-radius: 10px;
+    padding: 0.65rem 1.35rem;
+    box-shadow: 3px 3px 0px var(--dd-shadow-ink);
+    transition: transform 160ms ease, box-shadow 160ms ease, background-color 160ms ease;
+    cursor: pointer;
+  }
+
+  .dd-btn-primary:hover:not(:disabled) {
+    background-color: var(--dd-blue-deep);
+    transform: translate(-1px, -1px);
+    box-shadow: 4px 4px 0px var(--dd-shadow-ink);
+  }
+
+  .dd-btn-primary:active:not(:disabled) {
+    transform: translate(2px, 2px);
+    box-shadow: 1px 1px 0px var(--dd-shadow-ink);
+  }
+
+  .dd-btn-primary:disabled {
+    opacity: 0.55;
+    cursor: not-allowed;
+  }
+
+  .dd-btn-yellow {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 0.5rem;
+    background-color: var(--dd-yellow);
+    color: var(--dd-ink);
+    font-weight: 700;
+    border: 2px solid var(--dd-shadow-ink);
+    border-radius: 10px;
+    padding: 0.65rem 1.35rem;
+    box-shadow: 3px 3px 0px var(--dd-shadow-ink);
+    transition: transform 160ms ease, box-shadow 160ms ease, background-color 160ms ease;
+    cursor: pointer;
+  }
+
+  .dd-btn-yellow:hover:not(:disabled) {
+    background-color: #fbfd7f;
+    transform: translate(-1px, -1px);
+    box-shadow: 4px 4px 0px var(--dd-shadow-ink);
+  }
+
+  .dd-btn-secondary {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 0.5rem;
+    background-color: var(--dd-cream);
+    color: var(--dd-ink);
+    font-weight: 600;
+    border: 2px solid var(--dd-ink);
+    border-radius: 10px;
+    padding: 0.6rem 1.25rem;
+    box-shadow: 3px 3px 0px rgba(17, 24, 39, 0.2);
+    transition: transform 160ms ease, box-shadow 160ms ease, background-color 160ms ease;
+    cursor: pointer;
+  }
+
+  .dd-btn-secondary:hover:not(:disabled) {
+    background-color: #ffffff;
+    transform: translate(-1px, -1px);
+    box-shadow: 4px 4px 0px rgba(17, 24, 39, 0.24);
+  }
+
+  .dd-btn-danger {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 0.5rem;
+    background-color: #dc2626;
+    color: #ffffff;
+    font-weight: 700;
+    border: 2px solid #7f1d1d;
+    border-radius: 10px;
+    padding: 0.6rem 1.25rem;
+    box-shadow: 3px 3px 0px rgba(127, 29, 29, 0.35);
+    transition: transform 160ms ease, background-color 160ms ease;
+    cursor: pointer;
+  }
+
+  .dd-btn-danger:hover:not(:disabled) {
+    background-color: #b91c1c;
+  }
+
+  .dd-input {
+    width: 100%;
+    background-color: #ffffff;
+    color: var(--dd-ink);
+    border: 2px solid var(--dd-ink);
+    border-radius: 8px;
+    padding: 0.65rem 0.9rem;
+    font-size: 0.95rem;
+    transition: box-shadow 150ms ease, border-color 150ms ease;
+  }
+
+  .dd-input:focus {
+    outline: none;
+    border-color: var(--dd-blue);
+    box-shadow: 0 0 0 3px rgba(34, 125, 255, 0.28);
+  }
+
+  /* Readable lined paper subtle texture for story editor */
+  .dd-lined-paper {
+    background-color: #fffef9;
+    background-image: linear-gradient(to bottom, transparent 31px, rgba(34, 125, 255, 0.1) 32px);
+    background-size: 100% 32px;
+    line-height: 32px;
+  }
+}
+
+/* Subtle editorial animations */
+@keyframes ddFadeUp {
+  from {
+    opacity: 0;
+    transform: translateY(14px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes ddPaperPop {
+  0% {
+    opacity: 0;
+    transform: translateY(20px) scale(0.95) rotate(-1.5deg);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0) scale(1) rotate(0deg);
+  }
+}
+
+.animate-dd-fade {
+  animation: ddFadeUp 200ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.animate-dd-paper {
+  animation: ddPaperPop 220ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-dd-fade,
+  .animate-dd-paper {
+    animation: none;
+  }
+  * {
+    transition-duration: 0.01ms !important;
+  }
+}
