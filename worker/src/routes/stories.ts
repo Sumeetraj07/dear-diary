@@ -1,4 +1,5 @@
 import { Hono } from 'hono'
+import { deleteMediaBlobs, putMediaBlob } from '../media_store'
 import {
   ApiError,
   canViewStory,
@@ -263,13 +264,13 @@ storiesRoutes.post('/:storyId/cover', requireAuth, async (c) => {
   if (!(file instanceof File)) throw new ApiError(400, 'no_file', 'Please select an image file.')
   const valid = await validateImageFile(file, c.env)
   const key = `${me.id}/stories/${storyId}/${crypto.randomUUID().replace(/-/g, '')}${valid.ext}`
-  await c.env.MEDIA.put(key, valid.bytes, { httpMetadata: { contentType: valid.mime } })
+  await putMediaBlob(c.env.DB, key, valid.bytes, valid.mime)
 
   const oldKey = row.cover_image
   await c.env.DB.prepare('UPDATE stories SET cover_image = ?, updated_at = ? WHERE id = ?')
     .bind(key, nowIso(), storyId)
     .run()
-  if (oldKey && oldKey !== key) c.executionCtx.waitUntil(c.env.MEDIA.delete(oldKey))
+  if (oldKey && oldKey !== key) c.executionCtx.waitUntil(deleteMediaBlobs(c.env.DB, [oldKey]))
 
   const updated = (await c.env.DB.prepare('SELECT * FROM stories WHERE id = ?')
     .bind(storyId)
@@ -289,7 +290,7 @@ storiesRoutes.delete('/:storyId/cover', requireAuth, async (c) => {
   await c.env.DB.prepare('UPDATE stories SET cover_image = NULL, updated_at = ? WHERE id = ?')
     .bind(nowIso(), storyId)
     .run()
-  if (oldKey) c.executionCtx.waitUntil(c.env.MEDIA.delete(oldKey))
+  if (oldKey) c.executionCtx.waitUntil(deleteMediaBlobs(c.env.DB, [oldKey]))
 
   const updated = (await c.env.DB.prepare('SELECT * FROM stories WHERE id = ?')
     .bind(storyId)
@@ -360,7 +361,7 @@ storiesRoutes.delete('/:storyId', requireAuth, async (c) => {
     c.env.DB.prepare("DELETE FROM content_shares WHERE content_type = 'story' AND content_id = ?").bind(storyId),
     c.env.DB.prepare('DELETE FROM stories WHERE id = ?').bind(storyId),
   ])
-  if (row.cover_image) c.executionCtx.waitUntil(c.env.MEDIA.delete(row.cover_image))
+  if (row.cover_image) c.executionCtx.waitUntil(deleteMediaBlobs(c.env.DB, [row.cover_image]))
   return c.json({ message: 'Story and all chapters deleted.' })
 })
 

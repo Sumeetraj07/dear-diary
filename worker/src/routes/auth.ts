@@ -25,8 +25,8 @@ authRoutes.get('/config', (c) => {
   return c.json({
     app_name: c.env.APP_NAME || 'Dear Diary API',
     auth_backend: 'cloudflare-d1',
-    storage_backend: 'cloudflare-r2',
-    max_upload_size_mb: Number(c.env.MAX_UPLOAD_SIZE_MB || '10'),
+    storage_backend: 'cloudflare-d1',
+    max_upload_size_mb: Number(c.env.MAX_UPLOAD_SIZE_MB || '4'),
   })
 })
 

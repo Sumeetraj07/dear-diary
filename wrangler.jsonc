@@ -23,16 +23,10 @@
 			"migrations_dir": "worker/migrations"
 		}
 	],
-	"r2_buckets": [
-		{
-			"binding": "MEDIA",
-			"bucket_name": "dear-diary-media"
-		}
-	],
 	"vars": {
 		"ENV": "production",
 		"APP_NAME": "Dear Diary API",
-		"MAX_UPLOAD_SIZE_MB": "10",
+		"MAX_UPLOAD_SIZE_MB": "4",
 		"MEDIA_URL_TTL_SECONDS": "300"
 	},
 	"observability": {

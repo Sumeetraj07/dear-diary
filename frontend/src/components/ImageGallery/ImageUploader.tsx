@@ -13,7 +13,7 @@ export function ImageUploader({
   multiple = true,
   uploading = false,
   label = 'Drop photographs here or click to choose',
-  hint = 'JPEG, PNG, WebP, or GIF · up to 10 MB each · stored securely',
+  hint = 'JPEG, PNG, WebP, or GIF · up to 4 MB each · stored securely',
   onFilesSelected,
 }: ImageUploaderProps) {
   const inputRef = useRef<HTMLInputElement>(null)

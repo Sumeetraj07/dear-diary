@@ -1,5 +1,6 @@
 import { Hono } from 'hono'
 import { signJwt, verifyJwt } from '../crypto'
+import { deleteMediaBlobs, getMediaBlob, putMediaBlob } from '../media_store'
 import {
   ApiError,
   areFriends,
@@ -29,12 +30,12 @@ uploadsRoutes.post('/avatar', requireAuth, async (c) => {
   if (!(file instanceof File)) throw new ApiError(400, 'no_file', 'Select an image file.')
   const valid = await validateImageFile(file, c.env)
   const key = `${me.id}/avatars/${crypto.randomUUID().replace(/-/g, '')}${valid.ext}`
-  await c.env.MEDIA.put(key, valid.bytes, { httpMetadata: { contentType: valid.mime } })
+  await putMediaBlob(c.env.DB, key, valid.bytes, valid.mime)
   const oldKey = me.avatar_path
   await c.env.DB.prepare('UPDATE profiles SET avatar_path = ?, updated_at = ? WHERE id = ?')
     .bind(key, nowIso(), me.id)
     .run()
-  if (oldKey && oldKey !== key) c.executionCtx.waitUntil(c.env.MEDIA.delete(oldKey))
+  if (oldKey && oldKey !== key) c.executionCtx.waitUntil(deleteMediaBlobs(c.env.DB, [oldKey]))
 
   return c.json({
     avatar_url: await signMediaUrl(c.env, {
@@ -96,14 +97,14 @@ uploadsRoutes.get('/media', async (c) => {
     throw new ApiError(404, 'not_found', 'Media not found.')
   }
 
-  const obj = await c.env.MEDIA.get(storagePath)
-  if (!obj) throw new ApiError(404, 'not_found', 'Media not found.')
+  const blob = await getMediaBlob(c.env.DB, storagePath)
+  if (!blob) throw new ApiError(404, 'not_found', 'Media not found.')
 
   const headers = new Headers()
-  headers.set('Content-Type', mimeType || obj.httpMetadata?.contentType || 'application/octet-stream')
+  headers.set('Content-Type', mimeType || blob.mimeType || 'application/octet-stream')
   headers.set('X-Content-Type-Options', 'nosniff')
   headers.set('Cache-Control', 'private, max-age=60')
-  return new Response(obj.body, { status: 200, headers })
+  return new Response(blob.bytes, { status: 200, headers })
 })
 
 // --- SHARING ---

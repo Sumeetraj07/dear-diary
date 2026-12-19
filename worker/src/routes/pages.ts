@@ -1,4 +1,5 @@
 import { Hono } from 'hono'
+import { deleteMediaBlobs, putMediaBlob } from '../media_store'
 import {
   ALLOWED_PAPER_COLORS,
   ApiError,
@@ -363,7 +364,12 @@ pagesRoutes.delete('/:pageId', requireAuth, async (c) => {
     c.env.DB.prepare('DELETE FROM memory_pages WHERE id = ?').bind(pageId),
   ])
   if (imgs.results.length > 0) {
-    c.executionCtx.waitUntil(c.env.MEDIA.delete(imgs.results.map((i) => i.storage_path)))
+    c.executionCtx.waitUntil(
+      deleteMediaBlobs(
+        c.env.DB,
+        imgs.results.map((i) => i.storage_path),
+      ),
+    )
   }
   return c.json({ message: 'Memory page deleted.' })
 })
@@ -399,7 +405,7 @@ pagesRoutes.post('/:pageId/images', requireAuth, async (c) => {
     for (let idx = 0; idx < validated.length; idx++) {
       const v = validated[idx]
       const key = `${me.id}/pages/${pageId}/${crypto.randomUUID().replace(/-/g, '')}${v.ext}`
-      await c.env.MEDIA.put(key, v.bytes, { httpMetadata: { contentType: v.mime } })
+      await putMediaBlob(c.env.DB, key, v.bytes, v.mime)
       storedKeys.push(key)
       createdRows.push({
         id: crypto.randomUUID(),
@@ -433,7 +439,7 @@ pagesRoutes.post('/:pageId/images', requireAuth, async (c) => {
       c.env.DB.prepare('UPDATE memory_pages SET updated_at = ? WHERE id = ?').bind(now, pageId),
     ])
   } catch (err) {
-    if (storedKeys.length > 0) c.executionCtx.waitUntil(c.env.MEDIA.delete(storedKeys))
+    if (storedKeys.length > 0) c.executionCtx.waitUntil(deleteMediaBlobs(c.env.DB, storedKeys))
     throw err
   }
 
@@ -530,6 +536,6 @@ pagesRoutes.delete('/:pageId/images/:imageId', requireAuth, async (c) => {
     ),
     c.env.DB.prepare('UPDATE memory_pages SET updated_at = ? WHERE id = ?').bind(nowIso(), pageId),
   ])
-  c.executionCtx.waitUntil(c.env.MEDIA.delete(img.storage_path))
+  c.executionCtx.waitUntil(deleteMediaBlobs(c.env.DB, [img.storage_path]))
   return c.json({ message: 'Image deleted.' })
 })
