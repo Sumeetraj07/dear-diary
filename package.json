@@ -1,0 +1,23 @@
+{
+  "name": "dear-diary-cloudflare",
+  "private": true,
+  "version": "1.0.0",
+  "type": "module",
+  "scripts": {
+    "build:frontend": "npm --prefix frontend run build",
+    "typegen": "wrangler types",
+    "typecheck": "tsc -p worker/tsconfig.json --noEmit",
+    "dev": "npm run build:frontend && wrangler dev",
+    "deploy": "npm run build:frontend && wrangler deploy",
+    "db:migrate:local": "wrangler d1 migrations apply dear-diary-db --local",
+    "db:migrate:remote": "wrangler d1 migrations apply dear-diary-db --remote"
+  },
+  "dependencies": {
+    "hono": "^4.7.2"
+  },
+  "devDependencies": {
+    "@types/node": "^22.13.4",
+    "typescript": "^5.7.3",
+    "wrangler": "^4.14.0"
+  }
+}

@@ -1,0 +1,312 @@
+import { Hono } from 'hono'
+import {
+  generateOpaqueToken,
+  hashPassword,
+  sha256Hex,
+  signJwt,
+  verifyPassword,
+} from '../crypto'
+import {
+  ApiError,
+  getJwtSecret,
+  nowIso,
+  readJsonBody,
+  requireAuth,
+  serializeMe,
+  validateEmailFormat,
+  validateUsernameFormat,
+  type AppContext,
+  type ProfileRow,
+} from '../helpers'
+
+export const authRoutes = new Hono<AppContext>()
+
+authRoutes.get('/config', (c) => {
+  return c.json({
+    app_name: c.env.APP_NAME || 'Dear Diary API',
+    auth_backend: 'cloudflare-d1',
+    storage_backend: 'cloudflare-r2',
+    max_upload_size_mb: Number(c.env.MAX_UPLOAD_SIZE_MB || '10'),
+  })
+})
+
+authRoutes.get('/check-username', async (c) => {
+  const raw = c.req.query('username') || ''
+  const check = validateUsernameFormat(raw)
+  if (!check.ok) {
+    return c.json({ username: check.username, available: false, reason: check.reason })
+  }
+  const existing = await c.env.DB.prepare('SELECT id FROM profiles WHERE lower(username) = ?')
+    .bind(check.username)
+    .first<{ id: string }>()
+  if (existing) {
+    return c.json({
+      username: check.username,
+      available: false,
+      reason: 'This username is already taken.',
+    })
+  }
+  return c.json({ username: check.username, available: true, reason: null })
+})
+
+authRoutes.post('/register', async (c) => {
+  const body = await readJsonBody<{
+    email?: string
+    password?: string
+    username?: string
+    display_name?: string
+    invite_token?: string
+  }>(c)
+
+  const email = typeof body.email === 'string' ? validateEmailFormat(body.email) : null
+  if (!email) {
+    throw new ApiError(422, 'invalid_email', 'Please enter a valid email address (e.g. you@example.com).')
+  }
+  const password = typeof body.password === 'string' ? body.password : ''
+  if (password.length < 8 || password.length > 128) {
+    throw new ApiError(422, 'invalid_password', 'Password must be between 8 and 128 characters.')
+  }
+  const displayName = typeof body.display_name === 'string' ? body.display_name.trim() : ''
+  if (!displayName || displayName.length > 80) {
+    throw new ApiError(422, 'invalid_display_name', 'Display name is required (max 80 characters).')
+  }
+  const uCheck = validateUsernameFormat(typeof body.username === 'string' ? body.username : '')
+  if (!uCheck.ok) {
+    throw new ApiError(400, 'invalid_username', uCheck.reason || 'Invalid username.')
+  }
+
+  const [dupUser, dupEmail] = await Promise.all([
+    c.env.DB.prepare('SELECT id FROM profiles WHERE lower(username) = ?')
+      .bind(uCheck.username)
+      .first(),
+    c.env.DB.prepare('SELECT id FROM profiles WHERE lower(email) = ?').bind(email).first(),
+  ])
+  if (dupUser) {
+    throw new ApiError(409, 'username_taken', 'This username is already taken. Please choose another.')
+  }
+  if (dupEmail) {
+    throw new ApiError(409, 'email_taken', 'An account with this email already exists.')
+  }
+
+  const id = crypto.randomUUID()
+  const now = nowIso()
+  const passwordHash = await hashPassword(password)
+
+  try {
+    await c.env.DB.batch([
+      c.env.DB.prepare(
+        `INSERT INTO profiles (id, username, display_name, email, bio, friends_only_sharing, created_at, updated_at)
+         VALUES (?, ?, ?, ?, '', 0, ?, ?)`,
+      ).bind(id, uCheck.username, displayName, email, now, now),
+      c.env.DB.prepare(
+        'INSERT INTO local_credentials (profile_id, password_hash, updated_at) VALUES (?, ?, ?)',
+      ).bind(id, passwordHash, now),
+    ])
+  } catch {
+    throw new ApiError(409, 'account_conflict', 'Username or email is already registered.')
+  }
+
+  if (typeof body.invite_token === 'string' && body.invite_token.trim()) {
+    const invite = await c.env.DB.prepare(
+      'SELECT id, inviter_id, expires_at, used_by FROM invite_links WHERE token = ?',
+    )
+      .bind(body.invite_token.trim())
+      .first<{ id: string; inviter_id: string; expires_at: string; used_by: string | null }>()
+    if (invite && !invite.used_by && invite.inviter_id !== id && invite.expires_at > now) {
+      await c.env.DB.batch([
+        c.env.DB.prepare('UPDATE invite_links SET used_by = ?, used_at = ? WHERE id = ?').bind(
+          id,
+          now,
+          invite.id,
+        ),
+        c.env.DB.prepare(
+          `INSERT INTO notifications (id, recipient_id, sender_id, notification_type, title, message, related_content_type, related_content_id, is_read, created_at)
+           VALUES (?, ?, ?, 'invite_accepted', ?, ?, 'profile', ?, 0, ?)`,
+        ).bind(
+          crypto.randomUUID(),
+          invite.inviter_id,
+          id,
+          `@${uCheck.username} joined via your invite!`,
+          'Send them a friend request to connect and share stories.',
+          id,
+          now,
+        ),
+      ])
+    }
+  }
+
+  const profile = (await c.env.DB.prepare('SELECT * FROM profiles WHERE id = ?')
+    .bind(id)
+    .first<ProfileRow>())!
+  const { token, expiresAt } = await signJwt(
+    { sub: id, username: profile.username, iss: 'dear-diary', type: 'access' },
+    getJwtSecret(c.env),
+    7 * 24 * 60 * 60,
+  )
+  return c.json(
+    {
+      access_token: token,
+      token_type: 'bearer',
+      expires_at: expiresAt,
+      user: await serializeMe(c.env, profile),
+    },
+    201,
+  )
+})
+
+authRoutes.post('/login', async (c) => {
+  const body = await readJsonBody<{ email?: string; password?: string }>(c)
+  const email = typeof body.email === 'string' ? body.email.trim().toLowerCase() : ''
+  const password = typeof body.password === 'string' ? body.password : ''
+  if (!email || !password) {
+    throw new ApiError(401, 'unauthorized', 'Invalid email or password.')
+  }
+
+  const profile = await c.env.DB.prepare('SELECT * FROM profiles WHERE lower(email) = ?')
+    .bind(email)
+    .first<ProfileRow>()
+  if (!profile) throw new ApiError(401, 'unauthorized', 'Invalid email or password.')
+
+  const cred = await c.env.DB.prepare(
+    'SELECT password_hash FROM local_credentials WHERE profile_id = ?',
+  )
+    .bind(profile.id)
+    .first<{ password_hash: string }>()
+  if (!cred || !(await verifyPassword(password, cred.password_hash))) {
+    throw new ApiError(401, 'unauthorized', 'Invalid email or password.')
+  }
+
+  const { token, expiresAt } = await signJwt(
+    { sub: profile.id, username: profile.username, iss: 'dear-diary', type: 'access' },
+    getJwtSecret(c.env),
+    7 * 24 * 60 * 60,
+  )
+  return c.json({
+    access_token: token,
+    token_type: 'bearer',
+    expires_at: expiresAt,
+    user: await serializeMe(c.env, profile),
+  })
+})
+
+authRoutes.post('/logout', (c) => c.json({ message: 'Signed out successfully.' }))
+
+authRoutes.post('/forgot-password', async (c) => {
+  const body = await readJsonBody<{ email?: string }>(c)
+  const genericMsg =
+    'If an account matches that email address, a password reset link has been prepared.'
+  const email = typeof body.email === 'string' ? validateEmailFormat(body.email) : null
+  if (!email) return c.json({ message: genericMsg, dev_reset_link: null })
+
+  const profile = await c.env.DB.prepare('SELECT id FROM profiles WHERE lower(email) = ?')
+    .bind(email)
+    .first<{ id: string }>()
+  if (!profile) return c.json({ message: genericMsg, dev_reset_link: null })
+
+  const rawToken = generateOpaqueToken(32)
+  const tokenHash = await sha256Hex(rawToken)
+  const now = nowIso()
+  const expiresAt = new Date(Date.now() + 60 * 60 * 1000).toISOString()
+
+  await c.env.DB.prepare(
+    `INSERT INTO password_reset_tokens (id, profile_id, token_hash, expires_at, created_at)
+     VALUES (?, ?, ?, ?, ?)`,
+  )
+    .bind(crypto.randomUUID(), profile.id, tokenHash, expiresAt, now)
+    .run()
+
+  // Never leak reset tokens in production; email provider (e.g. Cloudflare Email Service / Resend) sends them.
+  const devResetLink =
+    c.env.ENV !== 'production'
+      ? `${(c.env.FRONTEND_URL || new URL(c.req.url).origin).replace(/\/$/, '')}/reset-password?token=${rawToken}`
+      : null
+
+  return c.json({ message: genericMsg, dev_reset_link: devResetLink })
+})
+
+authRoutes.post('/reset-password', async (c) => {
+  const body = await readJsonBody<{ token?: string; new_password?: string }>(c)
+  const rawToken = typeof body.token === 'string' ? body.token.trim() : ''
+  const newPassword = typeof body.new_password === 'string' ? body.new_password : ''
+  if (rawToken.length < 16) {
+    throw new ApiError(400, 'invalid_reset_token', 'Invalid password reset token.')
+  }
+  if (newPassword.length < 8 || newPassword.length > 128) {
+    throw new ApiError(422, 'invalid_password', 'Password must be between 8 and 128 characters.')
+  }
+
+  const tokenHash = await sha256Hex(rawToken)
+  const row = await c.env.DB.prepare(
+    'SELECT id, profile_id, expires_at, used_at FROM password_reset_tokens WHERE token_hash = ?',
+  )
+    .bind(tokenHash)
+    .first<{ id: string; profile_id: string; expires_at: string; used_at: string | null }>()
+  if (!row || row.used_at) {
+    throw new ApiError(
+      400,
+      'invalid_reset_token',
+      'This password reset link is invalid or has already been used.',
+    )
+  }
+  if (row.expires_at < nowIso()) {
+    throw new ApiError(
+      400,
+      'expired_reset_token',
+      'This password reset link has expired. Please request a new one.',
+    )
+  }
+
+  const passwordHash = await hashPassword(newPassword)
+  const now = nowIso()
+  await c.env.DB.batch([
+    c.env.DB.prepare('UPDATE local_credentials SET password_hash = ?, updated_at = ? WHERE profile_id = ?').bind(
+      passwordHash,
+      now,
+      row.profile_id,
+    ),
+    c.env.DB.prepare('UPDATE password_reset_tokens SET used_at = ? WHERE id = ?').bind(now, row.id),
+  ])
+
+  return c.json({ message: 'Password updated successfully. You can now sign in.' })
+})
+
+authRoutes.get('/me', requireAuth, async (c) => {
+  return c.json(await serializeMe(c.env, c.get('user')))
+})
+
+authRoutes.patch('/me', requireAuth, async (c) => {
+  const user = c.get('user')
+  const body = await readJsonBody<{
+    display_name?: string
+    bio?: string
+    friends_only_sharing?: boolean
+  }>(c)
+
+  let displayName = user.display_name
+  if (body.display_name !== undefined) {
+    const trimmed = String(body.display_name).trim()
+    if (!trimmed || trimmed.length > 80) {
+      throw new ApiError(400, 'invalid_display_name', 'Display name must be 1–80 characters.')
+    }
+    displayName = trimmed
+  }
+  const bio = body.bio !== undefined ? String(body.bio).trim().slice(0, 500) : user.bio
+  const fos =
+    body.friends_only_sharing !== undefined
+      ? body.friends_only_sharing
+        ? 1
+        : 0
+      : user.friends_only_sharing
+  const now = nowIso()
+
+  await c.env.DB.prepare(
+    'UPDATE profiles SET display_name = ?, bio = ?, friends_only_sharing = ?, updated_at = ? WHERE id = ?',
+  )
+    .bind(displayName, bio, fos, now, user.id)
+    .run()
+
+  const updated = (await c.env.DB.prepare('SELECT * FROM profiles WHERE id = ?')
+    .bind(user.id)
+    .first<ProfileRow>())!
+  return c.json(await serializeMe(c.env, updated))
+})
