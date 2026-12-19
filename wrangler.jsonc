@@ -1,44 +1,49 @@
 {
-  "$schema": "./node_modules/wrangler/config-schema.json",
-  "name": "dear-diary",
-  "main": "worker/src/index.ts",
-  "compatibility_date": "2026-12-19",
-  "compatibility_flags": ["nodejs_compat"],
-  "assets": {
-    "directory": "./frontend/dist",
-    "binding": "ASSETS",
-    "not_found_handling": "single-page-application",
-    "run_worker_first": ["/api/*", "/health"]
-  },
-  "d1_databases": [
-    {
-      "binding": "DB",
-      "database_name": "dear-diary-db",
-      "database_id": "REPLACE_WITH_YOUR_D1_DATABASE_ID",
-      "migrations_dir": "worker/migrations"
-    }
-  ],
-  "r2_buckets": [
-    {
-      "binding": "MEDIA",
-      "bucket_name": "dear-diary-media"
-    }
-  ],
-  "vars": {
-    "ENV": "production",
-    "APP_NAME": "Dear Diary API",
-    "MAX_UPLOAD_SIZE_MB": "10",
-    "MEDIA_URL_TTL_SECONDS": "300"
-  },
-  "observability": {
-    "enabled": true,
-    "logs": {
-      "enabled": true,
-      "head_sampling_rate": 1
-    },
-    "traces": {
-      "enabled": true,
-      "head_sampling_rate": 0.1
-    }
-  }
+	"$schema": "./node_modules/wrangler/config-schema.json",
+	"name": "dear-diary",
+	"main": "worker/src/index.ts",
+	"compatibility_date": "2026-12-19",
+	"compatibility_flags": [
+		"nodejs_compat"
+	],
+	"assets": {
+		"directory": "./frontend/dist",
+		"binding": "ASSETS",
+		"not_found_handling": "single-page-application",
+		"run_worker_first": [
+			"/api/*",
+			"/health"
+		]
+	},
+	"d1_databases": [
+		{
+			"binding": "DB",
+			"database_name": "dear-diary-db",
+			"database_id": "6dae51e6-aa23-4fe1-999a-3af7f5db9637",
+			"migrations_dir": "worker/migrations"
+		}
+	],
+	"r2_buckets": [
+		{
+			"binding": "MEDIA",
+			"bucket_name": "dear-diary-media"
+		}
+	],
+	"vars": {
+		"ENV": "production",
+		"APP_NAME": "Dear Diary API",
+		"MAX_UPLOAD_SIZE_MB": "10",
+		"MEDIA_URL_TTL_SECONDS": "300"
+	},
+	"observability": {
+		"enabled": true,
+		"logs": {
+			"enabled": true,
+			"head_sampling_rate": 1
+		},
+		"traces": {
+			"enabled": true,
+			"head_sampling_rate": 0.1
+		}
+	}
 }
