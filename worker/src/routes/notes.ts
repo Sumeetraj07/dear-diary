@@ -120,16 +120,39 @@ function buildNotesRouter(config: {
          FROM ${table} n JOIN profiles p ON p.id = n.author_id
          WHERE ${whereSql}
          ORDER BY COALESCE(n.published_at, n.created_at) DESC
-         LIMIT ? OFFSET ?`,
+         LIMIT 300`,
       )
-        .bind(...args, limit, offset)
+        .bind(...args)
         .all<NoteJoinedRow>(),
     ])
 
-    const ids = rows.results.map((r) => r.id)
-    const rxMap = await getReactionSummaries(c.env.DB, contentType, ids, me.id)
+    const allIds = rows.results.map((r) => r.id)
+    const rxMap = await getReactionSummaries(c.env.DB, contentType, allIds, me.id)
+
+    // Trending blend: keeps recent opinions near the top while lifting the most liked/resonated ones up.
+    const nowMs = Date.now()
+    const scoreRow = (row: NoteJoinedRow) => {
+      const counts = rxMap.get(row.id)?.counts
+      const weighted =
+        (counts?.heart || 0) * 1.5 +
+        (counts?.resonate || 0) * 1.5 +
+        (counts?.insightful || 0) * 1.2
+      const ts = Date.parse(row.published_at || row.created_at)
+      const ageHours = Number.isFinite(ts) ? Math.max(0, (nowMs - ts) / 3_600_000) : 0
+      return (1 + weighted) / Math.pow(ageHours + 2, 1.15)
+    }
+
+    const ranked = [...rows.results].sort((a, b) => {
+      const diff = scoreRow(b) - scoreRow(a)
+      if (Math.abs(diff) > 1e-9) return diff
+      const ta = Date.parse(a.published_at || a.created_at) || 0
+      const tb = Date.parse(b.published_at || b.created_at) || 0
+      return tb - ta
+    })
+
+    const pageRows = ranked.slice(offset, offset + limit)
     const items = await Promise.all(
-      rows.results.map(async (row) =>
+      pageRows.map(async (row) =>
         serializeNote({
           env: c.env,
           item: row,
