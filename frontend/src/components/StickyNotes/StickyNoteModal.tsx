@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
 import { Globe, ImagePlus, Loader2, Lock, Music2, Pause, Play, Search, Trash2, X } from 'lucide-react'
 import { api } from '../../services/api'
 import { useDebounce } from '../../hooks/useDebounce'
@@ -197,6 +198,15 @@ export function StickyNoteModal({
   }, [])
 
   useEffect(() => {
+    if (!open) return
+    const prevOverflow = document.body.style.overflow
+    document.body.style.overflow = 'hidden'
+    return () => {
+      document.body.style.overflow = prevOverflow
+    }
+  }, [open])
+
+  useEffect(() => {
     const urls = newFiles.map((f) => URL.createObjectURL(f))
     setPreviewUrls(urls)
     return () => {
@@ -386,16 +396,16 @@ export function StickyNoteModal({
     setManualLink('')
   }
 
-  return (
+  return createPortal(
     <div
-      className="fixed inset-0 z-[70] flex items-center justify-center p-4 bg-[#0B2559]/60 backdrop-blur-[2px]"
+      className="fixed inset-0 z-[70] h-[100dvh] w-screen flex items-center justify-center p-3 sm:p-4 bg-[#0B2559]/60 backdrop-blur-[2px]"
       role="dialog"
       aria-modal="true"
       aria-label={initial ? 'Edit sticky note' : 'New sticky note'}
     >
       <div
         style={{ backgroundColor: noteColor }}
-        className="animate-dd-paper w-full max-w-xl rounded-xl border-2 border-[#0B2559] p-6 sm:p-7 shadow-[10px_10px_0px_rgba(11,37,89,0.35)] max-h-[92vh] overflow-y-auto"
+        className="animate-dd-paper w-full max-w-xl rounded-xl border-2 border-[#0B2559] p-5 sm:p-7 shadow-[10px_10px_0px_rgba(11,37,89,0.35)] max-h-[92dvh] overflow-y-auto"
       >
         <div className="flex items-start justify-between gap-4 mb-5">
           <div>
@@ -925,6 +935,7 @@ export function StickyNoteModal({
           </div>
         </div>
       </div>
-    </div>
+    </div>,
+    document.body,
   )
 }

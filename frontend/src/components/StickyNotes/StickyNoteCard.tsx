@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
 import {
   ChevronLeft,
   ChevronRight,
@@ -75,6 +76,15 @@ export function StickyNoteCard({
       ytRef.current?.pause()
     }
   }, [])
+
+  useEffect(() => {
+    if (lightboxIdx === null) return
+    const prevOverflow = document.body.style.overflow
+    document.body.style.overflow = 'hidden'
+    return () => {
+      document.body.style.overflow = prevOverflow
+    }
+  }, [lightboxIdx])
 
   const toggleSong = () => {
     if (item.song?.youtube_id) {
@@ -390,62 +400,65 @@ export function StickyNoteCard({
         </div>
       </article>
 
-      {/* Attachment Lightbox — mobile-optimized zero-scroll viewer */}
-      {lightboxIdx !== null && images[lightboxIdx] && (
-        <div
-          className="fixed inset-0 z-[95] h-[100svh] w-screen bg-[#0B2559]/92 flex flex-col items-center justify-center p-3 sm:p-6 overflow-hidden"
-          role="dialog"
-          aria-modal="true"
-          onClick={() => setLightboxIdx(null)}
-        >
+      {/* Attachment Lightbox — portaled to body so transforms never trap it off-screen */}
+      {lightboxIdx !== null &&
+        images[lightboxIdx] &&
+        createPortal(
           <div
-            className="w-full max-w-4xl flex items-center justify-between mb-2.5 px-1"
-            onClick={(e) => e.stopPropagation()}
+            className="fixed inset-0 z-[95] h-[100dvh] w-screen bg-[#0B2559]/92 flex flex-col items-center justify-center p-3 sm:p-6 overflow-hidden"
+            role="dialog"
+            aria-modal="true"
+            onClick={() => setLightboxIdx(null)}
           >
-            <span className="rounded-full bg-white/15 text-white text-xs font-bold px-3 py-1">
-              {lightboxIdx + 1} / {images.length}
-            </span>
-            <button
-              type="button"
-              onClick={() => setLightboxIdx(null)}
-              aria-label="Close image viewer"
-              className="rounded-full bg-white border-2 border-[#0B2559] p-1.5 sm:p-2 cursor-pointer"
+            <div
+              className="w-full max-w-4xl flex items-center justify-between mb-2.5 px-1"
+              onClick={(e) => e.stopPropagation()}
             >
-              <X className="w-5 h-5 text-[#111827]" />
-            </button>
-          </div>
-          <div
-            className="relative w-full max-w-4xl flex-1 min-h-0 flex items-center justify-center"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <img
-              src={images[lightboxIdx].url}
-              alt={images[lightboxIdx].original_filename || 'Attachment'}
-              className="max-h-[76svh] max-w-[94vw] w-auto h-auto object-contain rounded-lg border-2 border-white shadow-xl"
-            />
-            {images.length > 1 && (
-              <>
-                <button
-                  type="button"
-                  aria-label="Previous attachment"
-                  onClick={() => setLightboxIdx((lightboxIdx - 1 + images.length) % images.length)}
-                  className="absolute left-1.5 sm:left-3 top-1/2 -translate-y-1/2 rounded-full bg-[#F7FE53]/95 border-2 border-[#0B2559] p-2 cursor-pointer shadow-md"
-                >
-                  <ChevronLeft className="w-5 h-5 text-[#111827]" />
-                </button>
-                <button
-                  type="button"
-                  aria-label="Next attachment"
-                  onClick={() => setLightboxIdx((lightboxIdx + 1) % images.length)}
-                  className="absolute right-1.5 sm:right-3 top-1/2 -translate-y-1/2 rounded-full bg-[#F7FE53]/95 border-2 border-[#0B2559] p-2 cursor-pointer shadow-md"
-                >
-                  <ChevronRight className="w-5 h-5 text-[#111827]" />
-                </button>
-              </>
-            )}
-          </div>
-        </div>
-      )}
+              <span className="rounded-full bg-white/15 text-white text-xs font-bold px-3 py-1">
+                {lightboxIdx + 1} / {images.length}
+              </span>
+              <button
+                type="button"
+                onClick={() => setLightboxIdx(null)}
+                aria-label="Close image viewer"
+                className="rounded-full bg-white border-2 border-[#0B2559] p-1.5 sm:p-2 cursor-pointer"
+              >
+                <X className="w-5 h-5 text-[#111827]" />
+              </button>
+            </div>
+            <div
+              className="relative w-full max-w-4xl flex-1 min-h-0 flex items-center justify-center"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <img
+                src={images[lightboxIdx].url}
+                alt={images[lightboxIdx].original_filename || 'Attachment'}
+                className="max-h-[76dvh] max-w-[94vw] w-auto h-auto object-contain rounded-lg border-2 border-white shadow-xl"
+              />
+              {images.length > 1 && (
+                <>
+                  <button
+                    type="button"
+                    aria-label="Previous attachment"
+                    onClick={() => setLightboxIdx((lightboxIdx - 1 + images.length) % images.length)}
+                    className="absolute left-1.5 sm:left-3 top-1/2 -translate-y-1/2 rounded-full bg-[#F7FE53]/95 border-2 border-[#0B2559] p-2 cursor-pointer shadow-md"
+                  >
+                    <ChevronLeft className="w-5 h-5 text-[#111827]" />
+                  </button>
+                  <button
+                    type="button"
+                    aria-label="Next attachment"
+                    onClick={() => setLightboxIdx((lightboxIdx + 1) % images.length)}
+                    className="absolute right-1.5 sm:right-3 top-1/2 -translate-y-1/2 rounded-full bg-[#F7FE53]/95 border-2 border-[#0B2559] p-2 cursor-pointer shadow-md"
+                  >
+                    <ChevronRight className="w-5 h-5 text-[#111827]" />
+                  </button>
+                </>
+              )}
+            </div>
+          </div>,
+          document.body,
+        )}
     </>
   )
 }

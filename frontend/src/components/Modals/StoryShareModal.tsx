@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
 import { Check, Copy, Download, Instagram, Share2, X } from 'lucide-react'
 import type { OpinionItem } from '../../types'
 import { useToast } from '../../context/ToastContext'
@@ -500,6 +501,15 @@ export function StoryShareModal({ open, item, onClose }: StoryShareModalProps) {
     }
   }, [open, item, theme, format])
 
+  useEffect(() => {
+    if (!open) return
+    const prevOverflow = document.body.style.overflow
+    document.body.style.overflow = 'hidden'
+    return () => {
+      document.body.style.overflow = prevOverflow
+    }
+  }, [open])
+
   if (!open || !item) return null
 
   const getPngFile = async (): Promise<File | null> => {
@@ -562,14 +572,18 @@ export function StoryShareModal({ open, item, onClose }: StoryShareModalProps) {
 
   const activeFormat = FORMAT_META[format]
 
-  return (
+  return createPortal(
     <div
-      className="fixed inset-0 z-[85] flex items-center justify-center p-2.5 sm:p-4 bg-[#0B2559]/70 backdrop-blur-[2px]"
+      className="fixed inset-0 z-[85] h-[100dvh] w-screen flex items-center justify-center p-2.5 sm:p-4 bg-[#0B2559]/70 backdrop-blur-[2px]"
       role="dialog"
       aria-modal="true"
       aria-label="Share to Instagram Story"
+      onClick={onClose}
     >
-      <div className="animate-dd-paper dd-paper-card w-full max-w-2xl p-4 sm:p-6 max-h-[92svh] overflow-y-auto">
+      <div
+        className="animate-dd-paper dd-paper-card w-full max-w-2xl p-4 sm:p-6 max-h-[92dvh] overflow-y-auto"
+        onClick={(e) => e.stopPropagation()}
+      >
         <div className="flex items-start justify-between gap-3 mb-3 sm:mb-4">
           <div>
             <p className="text-[11px] sm:text-xs font-bold uppercase tracking-wide text-[#227DFF] flex items-center gap-1.5">
@@ -698,6 +712,7 @@ export function StoryShareModal({ open, item, onClose }: StoryShareModalProps) {
           </div>
         </div>
       </div>
-    </div>
+    </div>,
+    document.body,
   )
 }
