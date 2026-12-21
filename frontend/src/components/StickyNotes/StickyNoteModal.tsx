@@ -128,14 +128,53 @@ export function StickyNoteModal({
     let active = true
     setSearchingSongs(true)
     setSongSearchNote(null)
-    api
-      .searchSongs(q, songSource)
-      .then((res) => {
+
+    const runSearch = async () => {
+      if (songSource === 'itunes') {
+        // Call Apple's CORS-enabled iTunes Search API directly from the user's device
+        // so Cloudflare Worker shared edge IPs never get rate-limited/blocked.
+        const url = `https://itunes.apple.com/search?term=${encodeURIComponent(q)}&media=music&entity=song&limit=6`
+        const res = await fetch(url, {
+          headers: { Accept: 'application/json' },
+          signal: AbortSignal.timeout(7000),
+        })
+        if (!res.ok) throw new Error('Could not search iTunes right now.')
+        const data = (await res.json()) as {
+          results?: Array<{
+            trackName?: string
+            artistName?: string
+            collectionName?: string
+            artworkUrl100?: string
+            previewUrl?: string
+            trackViewUrl?: string
+          }>
+        }
+        return (data.results || [])
+          .filter((r) => Boolean(r.trackName))
+          .map<NoteSong>((r) => ({
+            title: (r.trackName || '').slice(0, 140),
+            artist: (r.artistName || '').slice(0, 140),
+            album: (r.collectionName || '').slice(0, 140),
+            cover_url: r.artworkUrl100 ? r.artworkUrl100.replace('100x100bb', '300x300bb') : null,
+            preview_url: r.previewUrl || null,
+            link_url: r.trackViewUrl || null,
+            youtube_id: null,
+          }))
+      }
+      const res = await api.searchSongs(q, songSource)
+      if (res.message) setSongSearchNote(res.message)
+      else if (res.source === 'youtube' && !res.youtube_configured) {
+        setSongSearchNote('Add YOUTUBE_API_KEY in .dev.vars (local) / Cloudflare secret (prod) for full-song search.')
+      }
+      return res.items || []
+    }
+
+    runSearch()
+      .then((items) => {
         if (!active) return
-        setSongResults(res.items || [])
-        if (res.message) setSongSearchNote(res.message)
-        else if (res.source === 'youtube' && !res.youtube_configured) {
-          setSongSearchNote('Add YOUTUBE_API_KEY in .dev.vars (local) / Cloudflare secret (prod) for full-song search.')
+        setSongResults(items)
+        if (items.length === 0 && songSource === 'itunes') {
+          setSongSearchNote('No songs found on iTunes for that search.')
         }
       })
       .catch((err) => {

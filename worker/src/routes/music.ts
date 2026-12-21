@@ -147,11 +147,34 @@ musicRoutes.get('/search', requireAuth, async (c) => {
     return c.json({ items, source: 'youtube', youtube_configured: true, cached: false })
   }
 
-  const url = `https://itunes.apple.com/search?term=${encodeURIComponent(q)}&media=music&entity=song&limit=6`
+  const normalizedItunesQ = q.toLowerCase().replace(/\s+/g, ' ').trim()
+  const itunesCacheKey = `itunes:${normalizedItunesQ}`
+  const itunesNow = nowIso()
+
+  try {
+    const cached = await c.env.DB.prepare(
+      `SELECT results_json FROM music_search_cache WHERE cache_key = ? AND expires_at > ?`,
+    )
+      .bind(itunesCacheKey, itunesNow)
+      .first<{ results_json: string }>()
+    if (cached?.results_json) {
+      const items = JSON.parse(cached.results_json)
+      if (Array.isArray(items)) {
+        return c.json({ items, source: 'itunes', youtube_configured: youtubeConfigured, cached: true })
+      }
+    }
+  } catch {
+    // Fall through to live iTunes request.
+  }
+
+  const url = `https://itunes.apple.com/search?term=${encodeURIComponent(normalizedItunesQ)}&media=music&entity=song&limit=6`
   let data: { results?: ITunesResult[] }
   try {
     const res = await fetch(url, {
-      headers: { Accept: 'application/json' },
+      headers: {
+        Accept: 'application/json',
+        'User-Agent': 'DearDiary/1.0 (+https://dear-diary.rajsumeet32.workers.dev)',
+      },
       signal: AbortSignal.timeout(6000),
     })
     if (!res.ok) {
@@ -175,5 +198,19 @@ musicRoutes.get('/search', requireAuth, async (c) => {
       youtube_id: null,
     }))
 
-  return c.json({ items, source: 'itunes', youtube_configured: youtubeConfigured })
+  if (items.length > 0) {
+    const expiresAt = new Date(Date.now() + YOUTUBE_CACHE_TTL_MS).toISOString()
+    try {
+      await c.env.DB.prepare(
+        `INSERT OR REPLACE INTO music_search_cache (cache_key, source, results_json, created_at, expires_at)
+         VALUES (?, 'itunes', ?, ?, ?)`,
+      )
+        .bind(itunesCacheKey, JSON.stringify(items), itunesNow, expiresAt)
+        .run()
+    } catch {
+      // Non-fatal
+    }
+  }
+
+  return c.json({ items, source: 'itunes', youtube_configured: youtubeConfigured, cached: false })
 })
