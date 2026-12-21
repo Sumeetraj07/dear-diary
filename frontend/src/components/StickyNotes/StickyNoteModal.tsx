@@ -459,7 +459,7 @@ export function StickyNoteModal({
             </div>
 
             {(existingImages.length > 0 || newFiles.length > 0) && (
-              <div className="grid grid-cols-3 sm:grid-cols-4 gap-2">
+              <div className="grid grid-cols-4 sm:grid-cols-5 gap-1.5 sm:gap-2">
                 {existingImages.map((img) => (
                   <div
                     key={img.id}

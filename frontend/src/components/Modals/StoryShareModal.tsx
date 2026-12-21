@@ -4,6 +4,13 @@ import type { OpinionItem } from '../../types'
 import { useToast } from '../../context/ToastContext'
 
 type StoryTheme = 'blue' | 'yellow' | 'night'
+type StoryFormat = 'story' | 'post' | 'square'
+
+const FORMAT_META: Record<StoryFormat, { label: string; w: number; h: number; aspectClass: string }> = {
+  story: { label: 'Story 9:16', w: 1080, h: 1920, aspectClass: 'aspect-[9/16]' },
+  post: { label: 'Post 4:5', w: 1080, h: 1350, aspectClass: 'aspect-[4/5]' },
+  square: { label: 'Square 1:1', w: 1080, h: 1080, aspectClass: 'aspect-square' },
+}
 
 interface StoryShareModalProps {
   open: boolean
@@ -102,9 +109,10 @@ async function renderStoryCanvas(
   canvas: HTMLCanvasElement,
   item: OpinionItem,
   theme: StoryTheme,
+  format: StoryFormat,
 ): Promise<void> {
-  const W = 1080
-  const H = 1920
+  const { w: W, h: H } = FORMAT_META[format]
+  const isCompact = format !== 'story'
   canvas.width = W
   canvas.height = H
   const ctx = canvas.getContext('2d')
@@ -157,19 +165,19 @@ async function renderStoryCanvas(
   }
 
   // 2. Top pill header
-  const pillW = 460
-  const pillH = 92
+  const pillW = isCompact ? 380 : 460
+  const pillH = isCompact ? 70 : 92
   const pillX = (W - pillW) / 2
-  const pillY = 185
+  const pillY = format === 'square' ? 38 : format === 'post' ? 68 : 185
   ctx.fillStyle = theme === 'yellow' ? '#227DFF' : '#F7FE53'
-  drawRoundedRect(ctx, pillX, pillY, pillW, pillH, 24)
+  drawRoundedRect(ctx, pillX, pillY, pillW, pillH, isCompact ? 20 : 24)
   ctx.fill()
   ctx.lineWidth = 5
   ctx.strokeStyle = '#0B2559'
   ctx.stroke()
 
   ctx.fillStyle = theme === 'yellow' ? '#F7FE53' : '#0B2559'
-  ctx.font = '700 44px "Caveat", cursive'
+  ctx.font = `700 ${isCompact ? 38 : 44}px "Caveat", cursive`
   ctx.textAlign = 'center'
   ctx.textBaseline = 'middle'
   ctx.fillText(
@@ -186,41 +194,55 @@ async function renderStoryCanvas(
     hasSong && item.song?.cover_url ? loadImage(item.song.cover_url) : Promise.resolve(null),
   ])
 
-  const cardW = 880
+  const cardW = format === 'square' ? 920 : 880
   const cardX = (W - cardW) / 2
-  const padX = 72
+  const padX = isCompact ? 56 : 72
   const innerW = cardW - padX * 2
 
   ctx.textAlign = 'left'
   ctx.textBaseline = 'top'
-  ctx.font = '700 72px "Caveat", cursive'
-  const titleLines = wrapText(ctx, item.title, innerW, 3)
+  const titleFontSize = format === 'square' ? 60 : 72
+  const titleLineH = format === 'square' ? 68 : 80
+  ctx.font = `700 ${titleFontSize}px "Caveat", cursive`
+  const titleLines = wrapText(ctx, item.title, innerW, format === 'square' ? 2 : 3)
 
-  const bodyFontSize = item.content.length > 360 ? 32 : item.content.length > 180 ? 36 : 42
-  const bodyLineH = Math.round(bodyFontSize * 1.48)
+  const bodyFontSize =
+    format === 'square'
+      ? item.content.length > 260 ? 28 : 34
+      : item.content.length > 360 ? 32 : item.content.length > 180 ? 36 : 42
+  const bodyLineH = Math.round(bodyFontSize * 1.42)
   ctx.font = `500 ${bodyFontSize}px "Plus Jakarta Sans", sans-serif`
-  const maxBodyLines = attachedImg && hasSong ? 6 : attachedImg ? 8 : hasSong ? 11 : 13
+  const maxBodyLines =
+    format === 'square'
+      ? attachedImg && hasSong ? 3 : attachedImg ? 4 : hasSong ? 5 : 7
+      : format === 'post'
+        ? attachedImg && hasSong ? 4 : attachedImg ? 6 : hasSong ? 8 : 10
+        : attachedImg && hasSong ? 6 : attachedImg ? 8 : hasSong ? 11 : 13
   const bodyLines = wrapText(ctx, item.content, innerW, maxBodyLines)
 
-  const imgBoxH = attachedImg ? 380 : 0
-  const songPillH = hasSong ? 118 : 0
+  const imgBoxH = attachedImg ? (format === 'square' ? 240 : format === 'post' ? 300 : 380) : 0
+  const songPillH = hasSong ? (format === 'square' ? 104 : 118) : 0
   const extraCount = item.images && item.images.length > 1 ? item.images.length - 1 : 0
-  const titleBlockH = titleLines.length * 80
+  const titleBlockH = titleLines.length * titleLineH
   const bodyBlockH = bodyLines.length * bodyLineH
+  const footerSpace = format === 'square' ? 115 : format === 'post' ? 150 : 255
+  const topAreaBottom = pillY + pillH + (isCompact ? 34 : 50)
+  const maxCardH = H - topAreaBottom - footerSpace
   const cardH = Math.min(
-    1310,
+    maxCardH,
     Math.max(
-      580,
-      96 +
+      format === 'square' ? 480 : 560,
+      90 +
         titleBlockH +
-        28 +
+        24 +
         bodyBlockH +
-        (attachedImg ? imgBoxH + 36 : 0) +
-        (hasSong ? songPillH + 34 : 0) +
-        125,
+        (attachedImg ? imgBoxH + 34 : 0) +
+        (hasSong ? songPillH + 32 : 0) +
+        118,
     ),
   )
-  const cardY = Math.round((H - cardH) / 2) + 20
+  const availH = H - topAreaBottom - footerSpace
+  const cardY = Math.round(topAreaBottom + (availH - cardH) / 2)
 
   // Hard offset shadow
   ctx.fillStyle = theme === 'yellow' ? 'rgba(11, 37, 89, 0.28)' : 'rgba(0, 0, 0, 0.32)'
@@ -428,22 +450,37 @@ async function renderStoryCanvas(
   ctx.textAlign = 'center'
   ctx.textBaseline = 'middle'
   ctx.fillStyle = theme === 'yellow' ? '#227DFF' : '#F7FE53'
-  ctx.font = '700 68px "Caveat", cursive'
-  ctx.fillText('Dear Diary', W / 2, H - 205)
+  if (format === 'square') {
+    ctx.font = '700 50px "Caveat", cursive'
+    ctx.fillText('Dear Diary', W / 2, H - 62)
+    ctx.fillStyle = theme === 'yellow' ? '#9A2B00' : 'rgba(255, 255, 255, 0.85)'
+    ctx.font = '600 24px "Caveat", cursive'
+    ctx.fillText('Prima che diventi un ricordo.', W / 2, H - 24)
+  } else if (format === 'post') {
+    ctx.font = '700 56px "Caveat", cursive'
+    ctx.fillText('Dear Diary', W / 2, H - 96)
+    ctx.fillStyle = theme === 'yellow' ? '#9A2B00' : 'rgba(255, 255, 255, 0.9)'
+    ctx.font = '600 28px "Caveat", cursive'
+    ctx.fillText('Prima che diventi un ricordo.', W / 2, H - 46)
+  } else {
+    ctx.font = '700 68px "Caveat", cursive'
+    ctx.fillText('Dear Diary', W / 2, H - 205)
 
-  ctx.fillStyle = theme === 'yellow' ? '#9A2B00' : 'rgba(255, 255, 255, 0.92)'
-  ctx.font = '600 34px "Caveat", cursive'
-  ctx.fillText('Prima che diventi un ricordo.', W / 2, H - 140)
+    ctx.fillStyle = theme === 'yellow' ? '#9A2B00' : 'rgba(255, 255, 255, 0.92)'
+    ctx.font = '600 34px "Caveat", cursive'
+    ctx.fillText('Prima che diventi un ricordo.', W / 2, H - 140)
 
-  ctx.fillStyle = theme === 'yellow' ? 'rgba(17, 24, 39, 0.7)' : 'rgba(255, 255, 255, 0.65)'
-  ctx.font = '500 24px "Plus Jakarta Sans", sans-serif'
-  ctx.fillText(window.location.host || 'dear-diary', W / 2, H - 88)
+    ctx.fillStyle = theme === 'yellow' ? 'rgba(17, 24, 39, 0.7)' : 'rgba(255, 255, 255, 0.65)'
+    ctx.font = '500 24px "Plus Jakarta Sans", sans-serif'
+    ctx.fillText(window.location.host || 'dear-diary', W / 2, H - 88)
+  }
 }
 
 export function StoryShareModal({ open, item, onClose }: StoryShareModalProps) {
   const { showToast } = useToast()
   const canvasRef = useRef<HTMLCanvasElement>(null)
   const [theme, setTheme] = useState<StoryTheme>('blue')
+  const [format, setFormat] = useState<StoryFormat>('story')
   const [rendering, setRendering] = useState(false)
   const [copied, setCopied] = useState(false)
 
@@ -451,7 +488,7 @@ export function StoryShareModal({ open, item, onClose }: StoryShareModalProps) {
     if (!open || !item || !canvasRef.current) return
     let cancelled = false
     setRendering(true)
-    renderStoryCanvas(canvasRef.current, item, theme)
+    renderStoryCanvas(canvasRef.current, item, theme, format)
       .catch(() => {
         // ignore rendering errors
       })
@@ -461,7 +498,7 @@ export function StoryShareModal({ open, item, onClose }: StoryShareModalProps) {
     return () => {
       cancelled = true
     }
-  }, [open, item, theme])
+  }, [open, item, theme, format])
 
   if (!open || !item) return null
 
@@ -523,20 +560,22 @@ export function StoryShareModal({ open, item, onClose }: StoryShareModalProps) {
     window.setTimeout(() => setCopied(false), 2000)
   }
 
+  const activeFormat = FORMAT_META[format]
+
   return (
     <div
-      className="fixed inset-0 z-[85] flex items-center justify-center p-4 bg-[#0B2559]/70 backdrop-blur-[2px]"
+      className="fixed inset-0 z-[85] flex items-center justify-center p-2.5 sm:p-4 bg-[#0B2559]/70 backdrop-blur-[2px]"
       role="dialog"
       aria-modal="true"
       aria-label="Share to Instagram Story"
     >
-      <div className="animate-dd-paper dd-paper-card w-full max-w-2xl p-5 sm:p-6 max-h-[94vh] overflow-y-auto">
-        <div className="flex items-start justify-between gap-3 mb-4">
+      <div className="animate-dd-paper dd-paper-card w-full max-w-2xl p-4 sm:p-6 max-h-[92svh] overflow-y-auto">
+        <div className="flex items-start justify-between gap-3 mb-3 sm:mb-4">
           <div>
-            <p className="text-xs font-bold uppercase tracking-wide text-[#227DFF] flex items-center gap-1.5">
-              <Instagram className="w-3.5 h-3.5" /> Instagram Story Card (9:16)
+            <p className="text-[11px] sm:text-xs font-bold uppercase tracking-wide text-[#227DFF] flex items-center gap-1.5">
+              <Instagram className="w-3.5 h-3.5" /> Social Share Card ({activeFormat.label})
             </p>
-            <h3 className="font-hand text-3xl sm:text-4xl font-bold text-[#111827] leading-none mt-1">
+            <h3 className="font-hand text-2xl sm:text-4xl font-bold text-[#111827] leading-none mt-0.5 sm:mt-1">
               Share this note
             </h3>
           </div>
@@ -550,11 +589,19 @@ export function StoryShareModal({ open, item, onClose }: StoryShareModalProps) {
           </button>
         </div>
 
-        <div className="grid grid-cols-1 sm:grid-cols-12 gap-5 items-center">
-          {/* 9:16 live preview */}
+        <div className="grid grid-cols-1 sm:grid-cols-12 gap-3.5 sm:gap-5 items-center">
+          {/* Responsive live preview — scales smoothly to fit phone view */}
           <div className="sm:col-span-6 flex justify-center">
-            <div className="relative rounded-xl overflow-hidden border-2 border-[#0B2559] shadow-[6px_6px_0px_rgba(11,37,89,0.22)] bg-[#227DFF] w-[230px] sm:w-[260px] aspect-[9/16]">
-              <canvas ref={canvasRef} className="w-full h-full block" />
+            <div
+              className={`relative rounded-xl overflow-hidden border-2 border-[#0B2559] shadow-[5px_5px_0px_rgba(11,37,89,0.22)] bg-[#227DFF] ${activeFormat.aspectClass} ${
+                format === 'story'
+                  ? 'h-[34svh] sm:h-auto sm:w-[260px]'
+                  : format === 'post'
+                    ? 'h-[32svh] sm:h-auto sm:w-[270px]'
+                    : 'h-[28svh] sm:h-auto sm:w-[270px]'
+              } max-w-full w-auto`}
+            >
+              <canvas ref={canvasRef} className="w-full h-full block object-contain" />
               {rendering && (
                 <div className="absolute inset-0 bg-[#0B2559]/35 flex items-center justify-center text-xs font-bold text-white">
                   Rendering card...
@@ -564,10 +611,32 @@ export function StoryShareModal({ open, item, onClose }: StoryShareModalProps) {
           </div>
 
           {/* Controls */}
-          <div className="sm:col-span-6 space-y-4">
+          <div className="sm:col-span-6 space-y-3 sm:space-y-4">
             <div>
-              <p className="text-xs font-bold uppercase tracking-wide text-[#374151] mb-2">
-                Story background
+              <p className="text-[11px] sm:text-xs font-bold uppercase tracking-wide text-[#374151] mb-1.5">
+                Card size
+              </p>
+              <div className="flex gap-1.5">
+                {(['story', 'post', 'square'] as const).map((key) => (
+                  <button
+                    key={key}
+                    type="button"
+                    onClick={() => setFormat(key)}
+                    className={`flex-1 rounded-lg border-2 py-1.5 text-[11px] font-bold cursor-pointer transition-colors ${
+                      format === key
+                        ? 'bg-[#0B2559] text-[#F7FE53] border-[#0B2559]'
+                        : 'bg-white text-[#111827] border-[#0B2559]/30 hover:bg-[#E0F2FE]'
+                    }`}
+                  >
+                    {FORMAT_META[key].label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div>
+              <p className="text-[11px] sm:text-xs font-bold uppercase tracking-wide text-[#374151] mb-1.5">
+                Background
               </p>
               <div className="flex gap-2">
                 {[
@@ -579,7 +648,7 @@ export function StoryShareModal({ open, item, onClose }: StoryShareModalProps) {
                     key={opt.key}
                     type="button"
                     onClick={() => setTheme(opt.key)}
-                    className={`flex-1 rounded-lg border-2 py-2 text-xs font-bold cursor-pointer transition-transform ${opt.cls} ${
+                    className={`flex-1 rounded-lg border-2 py-1.5 sm:py-2 text-xs font-bold cursor-pointer transition-transform ${opt.cls} ${
                       theme === opt.key
                         ? 'border-[#111827] scale-[1.04] shadow-[2px_2px_0px_#111827]'
                         : 'border-[#0B2559]/40 opacity-85 hover:opacity-100'
@@ -591,32 +660,36 @@ export function StoryShareModal({ open, item, onClose }: StoryShareModalProps) {
               </div>
             </div>
 
-            <div className="rounded-lg bg-[#E0F2FE] border border-[#0B2559]/30 p-3 text-xs text-[#1F2937] leading-relaxed">
-              Exported as a crisp <strong>1080 × 1920 PNG</strong> ready for Instagram Stories.
+            <div className="rounded-lg bg-[#E0F2FE] border border-[#0B2559]/30 p-2.5 sm:p-3 text-[11px] sm:text-xs text-[#1F2937] leading-relaxed">
+              Exported as a crisp{' '}
+              <strong>
+                {activeFormat.w} × {activeFormat.h} PNG
+              </strong>
+              .
               {item.author_status === 'anonymous'
                 ? ' Author stays strictly Anonymous.'
                 : ` Shows ${item.author_display} as visible to you.`}
             </div>
 
-            <div className="space-y-2.5">
+            <div className="space-y-2">
               <button
                 type="button"
                 onClick={() => void handleNativeShare()}
-                className="dd-btn-primary w-full py-2.5 text-sm"
+                className="dd-btn-primary w-full py-2 sm:py-2.5 text-sm"
               >
                 <Share2 className="w-4 h-4" /> Share to Story / Apps
               </button>
               <button
                 type="button"
                 onClick={() => void handleDownload()}
-                className="dd-btn-yellow w-full py-2.5 text-sm"
+                className="dd-btn-yellow w-full py-2 sm:py-2.5 text-sm"
               >
-                <Download className="w-4 h-4" /> Download Story PNG
+                <Download className="w-4 h-4" /> Download PNG
               </button>
               <button
                 type="button"
                 onClick={() => void handleCopyText()}
-                className="dd-btn-secondary w-full py-2.5 text-sm"
+                className="dd-btn-secondary w-full py-2 sm:py-2.5 text-sm"
               >
                 {copied ? <Check className="w-4 h-4" /> : <Copy className="w-4 h-4" />}
                 {copied ? 'Copied!' : 'Copy Text & Link'}
