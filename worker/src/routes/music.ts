@@ -1,5 +1,5 @@
 import { Hono } from 'hono'
-import { ApiError, requireAuth, sanitizeYoutubeId, type AppContext } from '../helpers'
+import { ApiError, nowIso, requireAuth, sanitizeYoutubeId, type AppContext } from '../helpers'
 
 export const musicRoutes = new Hono<AppContext>()
 
@@ -25,6 +25,8 @@ interface YouTubeSearchItem {
   }
 }
 
+const YOUTUBE_CACHE_TTL_MS = 7 * 24 * 60 * 60 * 1000 // 7 days
+
 function decodeHtmlEntities(input: string): string {
   return input
     .replace(/&amp;/g, '&')
@@ -35,7 +37,7 @@ function decodeHtmlEntities(input: string): string {
 }
 
 // Authenticated music search supporting:
-// - YouTube Data API v3 (full songs via official embed player, requires YOUTUBE_API_KEY secret)
+// - YouTube Data API v3 (full songs via official embed player, D1-cached for 7 days to save quota)
 // - iTunes Search API (free no-key 30s audio preview fallback)
 musicRoutes.get('/search', requireAuth, async (c) => {
   const youtubeKey = (c.env.YOUTUBE_API_KEY || '').trim()
@@ -59,13 +61,34 @@ musicRoutes.get('/search', requireAuth, async (c) => {
       })
     }
 
+    const normalizedQ = q.toLowerCase().replace(/\s+/g, ' ').trim()
+    const cacheKey = `youtube:${normalizedQ}`
+    const now = nowIso()
+
+    // 1. Check D1 cache first — 0 YouTube quota used on repeated searches.
+    try {
+      const cached = await c.env.DB.prepare(
+        `SELECT results_json FROM music_search_cache WHERE cache_key = ? AND expires_at > ?`,
+      )
+        .bind(cacheKey, now)
+        .first<{ results_json: string }>()
+      if (cached?.results_json) {
+        const items = JSON.parse(cached.results_json)
+        if (Array.isArray(items)) {
+          return c.json({ items, source: 'youtube', youtube_configured: true, cached: true })
+        }
+      }
+    } catch {
+      // Fall through cleanly to live YouTube search if cache read fails.
+    }
+
     const ytUrl = new URL('https://www.googleapis.com/youtube/v3/search')
     ytUrl.searchParams.set('part', 'snippet')
     ytUrl.searchParams.set('type', 'video')
     ytUrl.searchParams.set('videoCategoryId', '10')
     ytUrl.searchParams.set('videoEmbeddable', 'true')
     ytUrl.searchParams.set('maxResults', '6')
-    ytUrl.searchParams.set('q', q)
+    ytUrl.searchParams.set('q', normalizedQ)
     ytUrl.searchParams.set('key', youtubeKey)
 
     let data: { items?: YouTubeSearchItem[]; error?: { message?: string } }
@@ -105,7 +128,23 @@ musicRoutes.get('/search', requireAuth, async (c) => {
       })
       .filter((x): x is NonNullable<typeof x> => x !== null)
 
-    return c.json({ items, source: 'youtube', youtube_configured: true })
+    // 2. Store results in D1 cache for 7 days and clean up expired rows opportunistically.
+    if (items.length > 0) {
+      const expiresAt = new Date(Date.now() + YOUTUBE_CACHE_TTL_MS).toISOString()
+      try {
+        await c.env.DB.prepare(
+          `INSERT OR REPLACE INTO music_search_cache (cache_key, source, results_json, created_at, expires_at)
+           VALUES (?, 'youtube', ?, ?, ?)`,
+        )
+          .bind(cacheKey, JSON.stringify(items), now, expiresAt)
+          .run()
+        await c.env.DB.prepare(`DELETE FROM music_search_cache WHERE expires_at <= ?`).bind(now).run()
+      } catch {
+        // Non-fatal: still return live search results.
+      }
+    }
+
+    return c.json({ items, source: 'youtube', youtube_configured: true, cached: false })
   }
 
   const url = `https://itunes.apple.com/search?term=${encodeURIComponent(q)}&media=music&entity=song&limit=6`
