@@ -1,5 +1,5 @@
 import { apiRequest } from '../api/client'
-import type { PageImageItem, StoryItem } from '../../types'
+import type { NoteImageItem, PageImageItem, StoryItem } from '../../types'
 
 export async function uploadPageImages(pageId: string, files: File[]): Promise<PageImageItem[]> {
   const form = new FormData()
@@ -7,6 +7,22 @@ export async function uploadPageImages(pageId: string, files: File[]): Promise<P
     form.append('files', f)
   }
   return apiRequest<PageImageItem[]>(`/pages/${pageId}/images`, {
+    method: 'POST',
+    body: form,
+  })
+}
+
+export async function uploadNoteImages(
+  contentType: 'opinion' | 'weekly_thought',
+  noteId: string,
+  files: File[],
+): Promise<NoteImageItem[]> {
+  const form = new FormData()
+  for (const f of files) {
+    form.append('files', f)
+  }
+  const base = contentType === 'opinion' ? '/opinions' : '/weekly-thoughts'
+  return apiRequest<NoteImageItem[]>(`${base}/${noteId}/images`, {
     method: 'POST',
     body: form,
   })

@@ -7,6 +7,7 @@ import { opinionsRoutes, weeklyThoughtsRoutes } from './routes/notes'
 import { storiesRoutes } from './routes/stories'
 import { pagesRoutes } from './routes/pages'
 import { notificationsRoutes, sharingRoutes, uploadsRoutes } from './routes/media'
+import { musicRoutes } from './routes/music'
 
 const app = new Hono<AppContext>()
 
@@ -53,6 +54,7 @@ api.route('/pages', pagesRoutes)
 api.route('/uploads', uploadsRoutes)
 api.route('/sharing', sharingRoutes)
 api.route('/notifications', notificationsRoutes)
+api.route('/music', musicRoutes)
 
 api.all('*', (c) =>
   c.json({ error: { code: 'not_found', message: 'API endpoint not found.' } }, 404),

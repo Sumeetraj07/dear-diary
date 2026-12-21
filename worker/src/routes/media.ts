@@ -85,6 +85,29 @@ uploadsRoutes.get('/media', async (c) => {
     if (!story || story.cover_image !== storagePath || !(await canViewStory(c.env.DB, story, viewerId))) {
       throw new ApiError(404, 'not_found', 'Media not found.')
     }
+  } else if (ctype === 'note_image') {
+    const img = await c.env.DB.prepare(
+      'SELECT note_type, note_id, mime_type FROM note_images WHERE note_id = ? AND storage_path = ?',
+    )
+      .bind(cid, storagePath)
+      .first<{ note_type: 'opinion' | 'weekly_thought'; note_id: string; mime_type: string }>()
+    if (!img) throw new ApiError(404, 'not_found', 'Media not found.')
+    const tbl = img.note_type === 'weekly_thought' ? 'weekly_thoughts' : 'opinions'
+    const note = await c.env.DB.prepare(`SELECT id, author_id, status FROM ${tbl} WHERE id = ?`)
+      .bind(img.note_id)
+      .first<{ id: string; author_id: string; status: string }>()
+    if (!note) throw new ApiError(404, 'not_found', 'Media not found.')
+    const allowed =
+      (viewerId && note.author_id === viewerId) ||
+      (viewerId && note.status === 'published') ||
+      (viewerId &&
+        (await c.env.DB.prepare(
+          'SELECT id FROM content_shares WHERE content_type = ? AND content_id = ? AND recipient_id = ? AND revoked_at IS NULL',
+        )
+          .bind(img.note_type, img.note_id, viewerId)
+          .first()))
+    if (!allowed) throw new ApiError(404, 'not_found', 'Media not found.')
+    mimeType = img.mime_type
   } else if (ctype === 'avatar') {
     if (!viewerId) throw new ApiError(404, 'not_found', 'Media not found.')
     const prof = await c.env.DB.prepare('SELECT avatar_path FROM profiles WHERE id = ?')

@@ -6,6 +6,7 @@ import type {
   FriendItem,
   FriendRequestItem,
   MemoryPageItem,
+  NoteSong,
   NotificationItem,
   OpinionItem,
   Paginated,
@@ -97,9 +98,9 @@ export const api = {
     return apiRequest<Paginated<OpinionItem>>(`/opinions/feed?${sp.toString()}`)
   },
   getOpinion: (id: string) => apiRequest<OpinionItem>(`/opinions/${id}`),
-  createOpinion: (payload: { title: string; content: string; note_color: string }) =>
+  createOpinion: (payload: { title: string; content: string; note_color: string; song?: NoteSong | null }) =>
     apiRequest<OpinionItem>('/opinions', { method: 'POST', body: JSON.stringify(payload) }),
-  updateOpinion: (id: string, payload: { title?: string; content?: string; note_color?: string }) =>
+  updateOpinion: (id: string, payload: { title?: string; content?: string; note_color?: string; song?: NoteSong | null }) =>
     apiRequest<OpinionItem>(`/opinions/${id}`, { method: 'PATCH', body: JSON.stringify(payload) }),
   publishOpinion: (id: string) => apiRequest<OpinionItem>(`/opinions/${id}/publish`, { method: 'POST' }),
   unpublishOpinion: (id: string) => apiRequest<OpinionItem>(`/opinions/${id}/unpublish`, { method: 'POST' }),
@@ -109,6 +110,11 @@ export const api = {
       method: 'POST',
       body: JSON.stringify({ reaction }),
     }),
+  deleteNoteImage: (contentType: 'opinion' | 'weekly_thought', noteId: string, imageId: string) =>
+    apiRequest<{ message: string }>(
+      `${contentType === 'opinion' ? '/opinions' : '/weekly-thoughts'}/${noteId}/images/${imageId}`,
+      { method: 'DELETE' },
+    ),
 
   // Weekly Thoughts
   listMyWeeklyThoughts: (status?: 'draft' | 'published') =>
@@ -122,12 +128,19 @@ export const api = {
     return apiRequest<Paginated<OpinionItem>>(`/weekly-thoughts/feed?${sp.toString()}`)
   },
   getWeeklyThought: (id: string) => apiRequest<OpinionItem>(`/weekly-thoughts/${id}`),
-  createWeeklyThought: (payload: { title: string; content: string; note_color: string; week_label?: string }) =>
+  createWeeklyThought: (payload: { title: string; content: string; note_color: string; week_label?: string; song?: NoteSong | null }) =>
     apiRequest<OpinionItem>('/weekly-thoughts', { method: 'POST', body: JSON.stringify(payload) }),
   updateWeeklyThought: (
     id: string,
-    payload: { title?: string; content?: string; note_color?: string; week_label?: string },
+    payload: { title?: string; content?: string; note_color?: string; week_label?: string; song?: NoteSong | null },
   ) => apiRequest<OpinionItem>(`/weekly-thoughts/${id}`, { method: 'PATCH', body: JSON.stringify(payload) }),
+  searchSongs: (q: string, source?: 'youtube' | 'itunes') =>
+    apiRequest<{
+      items: NoteSong[]
+      source: 'youtube' | 'itunes'
+      youtube_configured: boolean
+      message?: string
+    }>(`/music/search?q=${encodeURIComponent(q)}${source ? `&source=${source}` : ''}`),
   publishWeeklyThought: (id: string) =>
     apiRequest<OpinionItem>(`/weekly-thoughts/${id}/publish`, { method: 'POST' }),
   unpublishWeeklyThought: (id: string) =>

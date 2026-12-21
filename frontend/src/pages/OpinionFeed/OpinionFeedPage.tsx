@@ -6,6 +6,7 @@ import { useDebounce } from '../../hooks/useDebounce'
 import { useToast } from '../../context/ToastContext'
 import type { OpinionItem, ReactionType } from '../../types'
 import { StickyNoteCard } from '../../components/StickyNotes/StickyNoteCard'
+import { StoryShareModal } from '../../components/Modals/StoryShareModal'
 import { EmptyState, ErrorState, LoadingState } from '../../components/Common/States'
 
 /**
@@ -23,6 +24,7 @@ export function OpinionFeedPage() {
   const [total, setTotal] = useState(0)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
+  const [storyTarget, setStoryTarget] = useState<OpinionItem | null>(null)
 
   const load = useCallback(async () => {
     setLoading(true)
@@ -198,11 +200,18 @@ export function OpinionFeedPage() {
               item={item}
               rotationClass={rotations[idx % rotations.length]}
               onReact={(i, r) => void handleReact(i, r)}
+              onShareStory={(i) => setStoryTarget(i)}
               onUnpublish={item.is_owner ? (i) => void handleUnpublish(i) : undefined}
             />
           ))}
         </div>
       )}
+
+      <StoryShareModal
+        open={Boolean(storyTarget)}
+        item={storyTarget}
+        onClose={() => setStoryTarget(null)}
+      />
     </div>
   )
 }

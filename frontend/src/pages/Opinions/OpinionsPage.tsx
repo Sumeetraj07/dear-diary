@@ -2,13 +2,15 @@ import { useCallback, useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { ArrowRight, Plus } from 'lucide-react'
 import { api } from '../../services/api'
+import { uploadNoteImages } from '../../services/uploads'
 import { useToast } from '../../context/ToastContext'
-import type { OpinionItem } from '../../types'
+import type { NoteSong, OpinionItem } from '../../types'
 import { CurvedArrowLeft, CurvedArrowRight } from '../../components/Decorative/CurvedArrows'
 import { StickyNoteStack } from '../../components/StickyNotes/StickyNoteStack'
 import { StickyNoteCard } from '../../components/StickyNotes/StickyNoteCard'
 import { StickyNoteModal } from '../../components/StickyNotes/StickyNoteModal'
 import { ShareModal } from '../../components/Modals/ShareModal'
+import { StoryShareModal } from '../../components/Modals/StoryShareModal'
 import { ConfirmModal } from '../../components/Modals/ConfirmModal'
 import { EmptyState, ErrorState, LoadingState } from '../../components/Common/States'
 
@@ -24,6 +26,7 @@ export function OpinionsPage() {
   const [saving, setSaving] = useState(false)
 
   const [shareTarget, setShareTarget] = useState<OpinionItem | null>(null)
+  const [storyTarget, setStoryTarget] = useState<OpinionItem | null>(null)
   const [deleteTarget, setDeleteTarget] = useState<OpinionItem | null>(null)
   const [deleting, setDeleting] = useState(false)
 
@@ -59,17 +62,25 @@ export function OpinionsPage() {
     content: string
     note_color: string
     publishNow: boolean
+    newFiles: File[]
+    song: NoteSong | null
   }) => {
     setSaving(true)
     try {
+      let savedId: string
       if (editing) {
         let updated = await api.updateOpinion(editing.id, {
           title: data.title,
           content: data.content,
           note_color: data.note_color,
+          song: data.song,
         })
         if (data.publishNow && updated.status !== 'published') {
           updated = await api.publishOpinion(updated.id)
+        }
+        savedId = updated.id
+        if (data.newFiles.length > 0) {
+          await uploadNoteImages('opinion', savedId, data.newFiles)
         }
         showToast(data.publishNow ? 'Opinion updated & published!' : 'Opinion saved!', 'success')
       } else {
@@ -77,7 +88,12 @@ export function OpinionsPage() {
           title: data.title,
           content: data.content,
           note_color: data.note_color,
+          song: data.song,
         })
+        savedId = created.id
+        if (data.newFiles.length > 0) {
+          await uploadNoteImages('opinion', savedId, data.newFiles)
+        }
         if (data.publishNow) {
           created = await api.publishOpinion(created.id)
           showToast('Opinion published to the Opinion Wall!', 'success')
@@ -92,6 +108,12 @@ export function OpinionsPage() {
     } finally {
       setSaving(false)
     }
+  }
+
+  const handleRemoveImage = async (noteId: string, imageId: string) => {
+    await api.deleteNoteImage('opinion', noteId, imageId)
+    showToast('Photo removed.', 'info')
+    await load()
   }
 
   const handlePublish = async (item: OpinionItem) => {
@@ -242,6 +264,7 @@ export function OpinionsPage() {
               onPublish={(i) => void handlePublish(i)}
               onUnpublish={(i) => void handleUnpublish(i)}
               onShare={(i) => setShareTarget(i)}
+              onShareStory={(i) => setStoryTarget(i)}
               onDelete={(i) => setDeleteTarget(i)}
             />
           ))}
@@ -255,6 +278,13 @@ export function OpinionsPage() {
         saving={saving}
         onClose={() => setModalOpen(false)}
         onSave={handleSave}
+        onRemoveExistingImage={handleRemoveImage}
+      />
+
+      <StoryShareModal
+        open={Boolean(storyTarget)}
+        item={storyTarget}
+        onClose={() => setStoryTarget(null)}
       />
 
       {shareTarget && (

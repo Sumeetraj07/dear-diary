@@ -40,6 +40,28 @@ export interface ReactionSummary {
   my_reactions: ReactionType[]
 }
 
+export interface NoteImageItem {
+  id: string
+  url: string
+  original_filename: string
+  mime_type: string
+  file_size: number
+  image_order: number
+  created_at: string
+}
+
+export interface NoteSong {
+  title: string
+  artist: string
+  album?: string
+  cover_url?: string | null
+  preview_url?: string | null
+  link_url?: string | null
+  youtube_id?: string | null
+  start_sec?: number | null
+  end_sec?: number | null
+}
+
 export interface OpinionItem {
   id: string
   content_type: 'opinion' | 'weekly_thought'
@@ -60,6 +82,8 @@ export interface OpinionItem {
   author_avatar_url?: string | null
   share_count?: number
   reactions: ReactionSummary
+  images?: NoteImageItem[]
+  song?: NoteSong | null
 }
 
 export interface ChapterItem {

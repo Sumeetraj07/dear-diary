@@ -2,13 +2,15 @@ import { useCallback, useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { Plus } from 'lucide-react'
 import { api } from '../../services/api'
+import { uploadNoteImages } from '../../services/uploads'
 import { useToast } from '../../context/ToastContext'
-import type { OpinionItem } from '../../types'
+import type { NoteSong, OpinionItem } from '../../types'
 import { CurvedArrowLeft, CurvedArrowRight } from '../../components/Decorative/CurvedArrows'
 import { StickyNoteStack } from '../../components/StickyNotes/StickyNoteStack'
 import { StickyNoteCard } from '../../components/StickyNotes/StickyNoteCard'
 import { StickyNoteModal } from '../../components/StickyNotes/StickyNoteModal'
 import { ShareModal } from '../../components/Modals/ShareModal'
+import { StoryShareModal } from '../../components/Modals/StoryShareModal'
 import { ConfirmModal } from '../../components/Modals/ConfirmModal'
 import { EmptyState, ErrorState, LoadingState } from '../../components/Common/States'
 
@@ -23,6 +25,7 @@ export function WeeklyThoughtPage() {
   const [saving, setSaving] = useState(false)
 
   const [shareTarget, setShareTarget] = useState<OpinionItem | null>(null)
+  const [storyTarget, setStoryTarget] = useState<OpinionItem | null>(null)
   const [deleteTarget, setDeleteTarget] = useState<OpinionItem | null>(null)
   const [deleting, setDeleting] = useState(false)
 
@@ -54,6 +57,8 @@ export function WeeklyThoughtPage() {
     note_color: string
     week_label?: string
     publishNow: boolean
+    newFiles: File[]
+    song: NoteSong | null
   }) => {
     setSaving(true)
     try {
@@ -63,9 +68,13 @@ export function WeeklyThoughtPage() {
           content: data.content,
           note_color: data.note_color,
           week_label: data.week_label,
+          song: data.song,
         })
         if (data.publishNow && updated.status !== 'published') {
           updated = await api.publishWeeklyThought(updated.id)
+        }
+        if (data.newFiles.length > 0) {
+          await uploadNoteImages('weekly_thought', updated.id, data.newFiles)
         }
         showToast('Weekly thought updated!', 'success')
       } else {
@@ -74,7 +83,11 @@ export function WeeklyThoughtPage() {
           content: data.content,
           note_color: data.note_color,
           week_label: data.week_label,
+          song: data.song,
         })
+        if (data.newFiles.length > 0) {
+          await uploadNoteImages('weekly_thought', created.id, data.newFiles)
+        }
         if (data.publishNow) {
           await api.publishWeeklyThought(created.id)
           showToast('Weekly thought published to the wall!', 'success')
@@ -89,6 +102,12 @@ export function WeeklyThoughtPage() {
     } finally {
       setSaving(false)
     }
+  }
+
+  const handleRemoveImage = async (noteId: string, imageId: string) => {
+    await api.deleteNoteImage('weekly_thought', noteId, imageId)
+    showToast('Photo removed.', 'info')
+    await load()
   }
 
   const handlePublish = async (item: OpinionItem) => {
@@ -216,6 +235,7 @@ export function WeeklyThoughtPage() {
                 onPublish={(i) => void handlePublish(i)}
                 onUnpublish={(i) => void handleUnpublish(i)}
                 onShare={(i) => setShareTarget(i)}
+                onShareStory={(i) => setStoryTarget(i)}
                 onDelete={(i) => setDeleteTarget(i)}
               />
             ))}
@@ -230,6 +250,13 @@ export function WeeklyThoughtPage() {
         saving={saving}
         onClose={() => setModalOpen(false)}
         onSave={handleSave}
+        onRemoveExistingImage={handleRemoveImage}
+      />
+
+      <StoryShareModal
+        open={Boolean(storyTarget)}
+        item={storyTarget}
+        onClose={() => setStoryTarget(null)}
       />
 
       {shareTarget && (

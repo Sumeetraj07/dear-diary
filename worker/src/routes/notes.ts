@@ -1,16 +1,21 @@
 import { Hono } from 'hono'
+import { deleteMediaBlobs, putMediaBlob } from '../media_store'
 import {
   ALLOWED_NOTE_COLORS,
   ApiError,
   countActiveShares,
   getFriendIds,
+  getNoteImagesMap,
   getReactionSummaries,
   hasActiveShare,
   isoWeekLabel,
   nowIso,
+  parseNoteSongInput,
   readJsonBody,
   requireAuth,
   serializeNote,
+  signMediaUrl,
+  validateImageFile,
   type AppContext,
 } from '../helpers'
 
@@ -21,6 +26,14 @@ interface NoteJoinedRow {
   content: string
   note_color: string
   week_label?: string | null
+  song_title?: string | null
+  song_artist?: string | null
+  song_cover_url?: string | null
+  song_preview_url?: string | null
+  song_link_url?: string | null
+  song_youtube_id?: string | null
+  song_start_sec?: number | null
+  song_end_sec?: number | null
   status: string
   visibility: string
   published_at: string | null
@@ -64,7 +77,10 @@ function buildNotesRouter(config: {
     ])
 
     const ids = rows.results.map((r) => r.id)
-    const rxMap = await getReactionSummaries(c.env.DB, contentType, ids, me.id)
+    const [rxMap, imgMap] = await Promise.all([
+      getReactionSummaries(c.env.DB, contentType, ids, me.id),
+      getNoteImagesMap(c.env, contentType, ids, me.id),
+    ])
     const items = await Promise.all(
       rows.results.map(async (row) =>
         serializeNote({
@@ -76,6 +92,7 @@ function buildNotesRouter(config: {
           friendIds: new Set(),
           shareCount: await countActiveShares(c.env.DB, contentType, row.id),
           reactions: rxMap.get(row.id),
+          images: imgMap.get(row.id) || [],
         }),
       ),
     )
@@ -151,6 +168,12 @@ function buildNotesRouter(config: {
     })
 
     const pageRows = ranked.slice(offset, offset + limit)
+    const pageImgMap = await getNoteImagesMap(
+      c.env,
+      contentType,
+      pageRows.map((r) => r.id),
+      me.id,
+    )
     const items = await Promise.all(
       pageRows.map(async (row) =>
         serializeNote({
@@ -168,6 +191,7 @@ function buildNotesRouter(config: {
           shareCount:
             row.author_id === me.id ? await countActiveShares(c.env.DB, contentType, row.id) : 0,
           reactions: rxMap.get(row.id),
+          images: pageImgMap.get(row.id) || [],
         }),
       ),
     )
@@ -190,8 +214,11 @@ function buildNotesRouter(config: {
     if (!isOwner && row.status !== 'published' && !direct) {
       throw new ApiError(404, 'not_found', `${label} not found.`)
     }
-    const friendIds = await getFriendIds(c.env.DB, me.id)
-    const rxMap = await getReactionSummaries(c.env.DB, contentType, [row.id], me.id)
+    const [friendIds, rxMap, imgMap] = await Promise.all([
+      getFriendIds(c.env.DB, me.id),
+      getReactionSummaries(c.env.DB, contentType, [row.id], me.id),
+      getNoteImagesMap(c.env, contentType, [row.id], me.id),
+    ])
     return c.json(
       await serializeNote({
         env: c.env,
@@ -208,6 +235,7 @@ function buildNotesRouter(config: {
         sharedDirectly: direct,
         shareCount: isOwner ? await countActiveShares(c.env.DB, contentType, row.id) : 0,
         reactions: rxMap.get(row.id),
+        images: imgMap.get(row.id) || [],
       }),
     )
   })
@@ -219,6 +247,7 @@ function buildNotesRouter(config: {
       content?: string
       note_color?: string
       week_label?: string
+      song?: unknown
     }>(c)
     const title = typeof body.title === 'string' ? body.title.trim() : ''
     const content = typeof body.content === 'string' ? body.content.trim() : ''
@@ -230,6 +259,7 @@ function buildNotesRouter(config: {
     }
     const rawColor = typeof body.note_color === 'string' ? body.note_color.toUpperCase() : defaultColor
     const color = ALLOWED_NOTE_COLORS.has(rawColor) ? rawColor : defaultColor
+    const song = parseNoteSongInput(body.song)
 
     const id = crypto.randomUUID()
     const now = nowIso()
@@ -240,17 +270,50 @@ function buildNotesRouter(config: {
           ? body.week_label.trim().slice(0, 40)
           : isoWeekLabel()
       await c.env.DB.prepare(
-        `INSERT INTO weekly_thoughts (id, author_id, title, content, note_color, week_label, status, visibility, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, 'draft', 'private', ?, ?)`,
+        `INSERT INTO weekly_thoughts (id, author_id, title, content, note_color, week_label, song_title, song_artist, song_cover_url, song_preview_url, song_link_url, song_youtube_id, song_start_sec, song_end_sec, status, visibility, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'draft', 'private', ?, ?)`,
       )
-        .bind(id, me.id, title, content, color, weekLabel, now, now)
+        .bind(
+          id,
+          me.id,
+          title,
+          content,
+          color,
+          weekLabel,
+          song?.title ?? null,
+          song?.artist ?? null,
+          song?.cover_url ?? null,
+          song?.preview_url ?? null,
+          song?.link_url ?? null,
+          song?.youtube_id ?? null,
+          song?.start_sec ?? null,
+          song?.end_sec ?? null,
+          now,
+          now,
+        )
         .run()
     } else {
       await c.env.DB.prepare(
-        `INSERT INTO opinions (id, author_id, title, content, note_color, status, visibility, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, 'draft', 'private', ?, ?)`,
+        `INSERT INTO opinions (id, author_id, title, content, note_color, song_title, song_artist, song_cover_url, song_preview_url, song_link_url, song_youtube_id, song_start_sec, song_end_sec, status, visibility, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'draft', 'private', ?, ?)`,
       )
-        .bind(id, me.id, title, content, color, now, now)
+        .bind(
+          id,
+          me.id,
+          title,
+          content,
+          color,
+          song?.title ?? null,
+          song?.artist ?? null,
+          song?.cover_url ?? null,
+          song?.preview_url ?? null,
+          song?.link_url ?? null,
+          song?.youtube_id ?? null,
+          song?.start_sec ?? null,
+          song?.end_sec ?? null,
+          now,
+          now,
+        )
         .run()
     }
 
@@ -284,6 +347,7 @@ function buildNotesRouter(config: {
       content?: string
       note_color?: string
       week_label?: string
+      song?: unknown
     }>(c)
     const title = body.title !== undefined ? String(body.title).trim() : row.title
     const content = body.content !== undefined ? String(body.content).trim() : row.content
@@ -291,6 +355,16 @@ function buildNotesRouter(config: {
     if (!content || content.length > 5000) throw new ApiError(422, 'invalid_content', 'Invalid content.')
     const rawColor = body.note_color !== undefined ? String(body.note_color).toUpperCase() : row.note_color
     const color = ALLOWED_NOTE_COLORS.has(rawColor) ? rawColor : row.note_color
+    const hasSongUpdate = 'song' in body
+    const song = hasSongUpdate ? parseNoteSongInput(body.song) : null
+    const songTitle = hasSongUpdate ? (song?.title ?? null) : (row.song_title ?? null)
+    const songArtist = hasSongUpdate ? (song?.artist ?? null) : (row.song_artist ?? null)
+    const songCover = hasSongUpdate ? (song?.cover_url ?? null) : (row.song_cover_url ?? null)
+    const songPreview = hasSongUpdate ? (song?.preview_url ?? null) : (row.song_preview_url ?? null)
+    const songLink = hasSongUpdate ? (song?.link_url ?? null) : (row.song_link_url ?? null)
+    const songYoutubeId = hasSongUpdate ? (song?.youtube_id ?? null) : (row.song_youtube_id ?? null)
+    const songStart = hasSongUpdate ? (song?.start_sec ?? null) : (row.song_start_sec ?? null)
+    const songEnd = hasSongUpdate ? (song?.end_sec ?? null) : (row.song_end_sec ?? null)
     const now = nowIso()
 
     if (hasWeek) {
@@ -299,22 +373,25 @@ function buildNotesRouter(config: {
           ? String(body.week_label || '').trim().slice(0, 40) || null
           : row.week_label ?? null
       await c.env.DB.prepare(
-        `UPDATE weekly_thoughts SET title = ?, content = ?, note_color = ?, week_label = ?, updated_at = ? WHERE id = ?`,
+        `UPDATE weekly_thoughts SET title = ?, content = ?, note_color = ?, week_label = ?, song_title = ?, song_artist = ?, song_cover_url = ?, song_preview_url = ?, song_link_url = ?, song_youtube_id = ?, song_start_sec = ?, song_end_sec = ?, updated_at = ? WHERE id = ?`,
       )
-        .bind(title, content, color, weekLabel, now, id)
+        .bind(title, content, color, weekLabel, songTitle, songArtist, songCover, songPreview, songLink, songYoutubeId, songStart, songEnd, now, id)
         .run()
     } else {
       await c.env.DB.prepare(
-        `UPDATE opinions SET title = ?, content = ?, note_color = ?, updated_at = ? WHERE id = ?`,
+        `UPDATE opinions SET title = ?, content = ?, note_color = ?, song_title = ?, song_artist = ?, song_cover_url = ?, song_preview_url = ?, song_link_url = ?, song_youtube_id = ?, song_start_sec = ?, song_end_sec = ?, updated_at = ? WHERE id = ?`,
       )
-        .bind(title, content, color, now, id)
+        .bind(title, content, color, songTitle, songArtist, songCover, songPreview, songLink, songYoutubeId, songStart, songEnd, now, id)
         .run()
     }
 
     const updated = (await c.env.DB.prepare(`SELECT * FROM ${table} WHERE id = ?`)
       .bind(id)
       .first<NoteJoinedRow>())!
-    const rxMap = await getReactionSummaries(c.env.DB, contentType, [id], me.id)
+    const [rxMap, imgMap] = await Promise.all([
+      getReactionSummaries(c.env.DB, contentType, [id], me.id),
+      getNoteImagesMap(c.env, contentType, [id], me.id),
+    ])
     return c.json(
       await serializeNote({
         env: c.env,
@@ -325,6 +402,7 @@ function buildNotesRouter(config: {
         friendIds: new Set(),
         shareCount: await countActiveShares(c.env.DB, contentType, id),
         reactions: rxMap.get(id),
+        images: imgMap.get(id) || [],
       }),
     )
   })
@@ -346,7 +424,10 @@ function buildNotesRouter(config: {
     const updated = (await c.env.DB.prepare(`SELECT * FROM ${table} WHERE id = ?`)
       .bind(id)
       .first<NoteJoinedRow>())!
-    const rxMap = await getReactionSummaries(c.env.DB, contentType, [id], me.id)
+    const [rxMap, imgMap] = await Promise.all([
+      getReactionSummaries(c.env.DB, contentType, [id], me.id),
+      getNoteImagesMap(c.env, contentType, [id], me.id),
+    ])
     return c.json(
       await serializeNote({
         env: c.env,
@@ -357,6 +438,7 @@ function buildNotesRouter(config: {
         friendIds: new Set(),
         shareCount: await countActiveShares(c.env.DB, contentType, id),
         reactions: rxMap.get(id),
+        images: imgMap.get(id) || [],
       }),
     )
   })
@@ -379,7 +461,10 @@ function buildNotesRouter(config: {
     const updated = (await c.env.DB.prepare(`SELECT * FROM ${table} WHERE id = ?`)
       .bind(id)
       .first<NoteJoinedRow>())!
-    const rxMap = await getReactionSummaries(c.env.DB, contentType, [id], me.id)
+    const [rxMap, imgMap] = await Promise.all([
+      getReactionSummaries(c.env.DB, contentType, [id], me.id),
+      getNoteImagesMap(c.env, contentType, [id], me.id),
+    ])
     return c.json(
       await serializeNote({
         env: c.env,
@@ -390,6 +475,7 @@ function buildNotesRouter(config: {
         friendIds: new Set(),
         shareCount,
         reactions: rxMap.get(id),
+        images: imgMap.get(id) || [],
       }),
     )
   })
@@ -402,7 +488,17 @@ function buildNotesRouter(config: {
       .first<{ author_id: string }>()
     if (!row || row.author_id !== me.id) throw new ApiError(404, 'not_found', `${label} not found.`)
 
+    const imgs = await c.env.DB.prepare(
+      'SELECT storage_path FROM note_images WHERE note_type = ? AND note_id = ?',
+    )
+      .bind(contentType, id)
+      .all<{ storage_path: string }>()
+
     await c.env.DB.batch([
+      c.env.DB.prepare('DELETE FROM note_images WHERE note_type = ? AND note_id = ?').bind(
+        contentType,
+        id,
+      ),
       c.env.DB.prepare('DELETE FROM content_shares WHERE content_type = ? AND content_id = ?').bind(
         contentType,
         id,
@@ -413,7 +509,143 @@ function buildNotesRouter(config: {
       ),
       c.env.DB.prepare(`DELETE FROM ${table} WHERE id = ?`).bind(id),
     ])
+    if (imgs.results.length > 0) {
+      c.executionCtx.waitUntil(
+        deleteMediaBlobs(
+          c.env.DB,
+          imgs.results.map((i) => i.storage_path),
+        ),
+      )
+    }
     return c.json({ message: `${label} deleted.` })
+  })
+
+  // Multiple image attachments (stored privately in D1 binary BLOB chunks, never base64)
+  router.post('/:id/images', requireAuth, async (c) => {
+    const me = c.get('user')
+    const id = c.req.param('id') ?? ''
+    const note = await c.env.DB.prepare(`SELECT author_id FROM ${table} WHERE id = ?`)
+      .bind(id)
+      .first<{ author_id: string }>()
+    if (!note || note.author_id !== me.id) throw new ApiError(404, 'not_found', `${label} not found.`)
+
+    const form = await c.req.formData()
+    const files = form.getAll('files').filter((f): f is File => f instanceof File)
+    if (files.length === 0) throw new ApiError(400, 'no_files', 'Select at least one image to upload.')
+
+    const countRow = await c.env.DB.prepare(
+      'SELECT COUNT(*) AS cnt, COALESCE(MAX(image_order), -1) AS max_ord FROM note_images WHERE note_type = ? AND note_id = ?',
+    )
+      .bind(contentType, id)
+      .first<{ cnt: number; max_ord: number }>()
+    const existingCount = Number(countRow?.cnt || 0)
+    if (existingCount + files.length > 10) {
+      throw new ApiError(400, 'too_many_files', 'You can attach up to 10 images per sticky note.')
+    }
+
+    const validated = await Promise.all(files.map((f) => validateImageFile(f, c.env)))
+    const baseOrder = Number(countRow?.max_ord ?? -1) + 1
+    const now = nowIso()
+
+    const storedPaths: string[] = []
+    const rowsToInsert: Array<{
+      id: string
+      storage_path: string
+      original_filename: string
+      mime_type: string
+      file_size: number
+      image_order: number
+    }> = []
+
+    try {
+      for (let i = 0; i < validated.length; i++) {
+        const v = validated[i]
+        // Do NOT include author_id in storage path so anonymous notes carry zero identity hints
+        const key = `notes/${contentType}/${id}/${crypto.randomUUID().replace(/-/g, '')}${v.ext}`
+        await putMediaBlob(c.env.DB, key, v.bytes, v.mime)
+        storedPaths.push(key)
+        rowsToInsert.push({
+          id: crypto.randomUUID(),
+          storage_path: key,
+          original_filename: v.originalFilename,
+          mime_type: v.mime,
+          file_size: v.bytes.byteLength,
+          image_order: baseOrder + i,
+        })
+      }
+      await c.env.DB.batch([
+        ...rowsToInsert.map((r) =>
+          c.env.DB.prepare(
+            `INSERT INTO note_images (id, note_type, note_id, storage_path, original_filename, mime_type, file_size, image_order, created_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          ).bind(
+            r.id,
+            contentType,
+            id,
+            r.storage_path,
+            r.original_filename,
+            r.mime_type,
+            r.file_size,
+            r.image_order,
+            now,
+          ),
+        ),
+        c.env.DB.prepare(`UPDATE ${table} SET updated_at = ? WHERE id = ?`).bind(now, id),
+      ])
+    } catch (err) {
+      if (storedPaths.length > 0) c.executionCtx.waitUntil(deleteMediaBlobs(c.env.DB, storedPaths))
+      throw err
+    }
+
+    const out = await Promise.all(
+      rowsToInsert.map(async (r) => ({
+        id: r.id,
+        url: await signMediaUrl(c.env, {
+          storagePath: r.storage_path,
+          viewerId: me.id,
+          contentType: 'note_image',
+          contentId: id,
+        }),
+        original_filename: r.original_filename,
+        mime_type: r.mime_type,
+        file_size: r.file_size,
+        image_order: r.image_order,
+        created_at: now,
+      })),
+    )
+    return c.json(out, 201)
+  })
+
+  router.delete('/:id/images/:imageId', requireAuth, async (c) => {
+    const me = c.get('user')
+    const id = c.req.param('id') ?? ''
+    const imageId = c.req.param('imageId') ?? ''
+    const note = await c.env.DB.prepare(`SELECT author_id FROM ${table} WHERE id = ?`)
+      .bind(id)
+      .first<{ author_id: string }>()
+    if (!note || note.author_id !== me.id) throw new ApiError(404, 'not_found', `${label} not found.`)
+
+    const img = await c.env.DB.prepare(
+      'SELECT id, storage_path FROM note_images WHERE id = ? AND note_type = ? AND note_id = ?',
+    )
+      .bind(imageId, contentType, id)
+      .first<{ id: string; storage_path: string }>()
+    if (!img) throw new ApiError(404, 'not_found', 'Image not found.')
+
+    await c.env.DB.prepare('DELETE FROM note_images WHERE id = ?').bind(imageId).run()
+    const remaining = await c.env.DB.prepare(
+      'SELECT id FROM note_images WHERE note_type = ? AND note_id = ? ORDER BY image_order ASC, created_at ASC',
+    )
+      .bind(contentType, id)
+      .all<{ id: string }>()
+    await c.env.DB.batch([
+      ...remaining.results.map((r, idx) =>
+        c.env.DB.prepare('UPDATE note_images SET image_order = ? WHERE id = ?').bind(idx, r.id),
+      ),
+      c.env.DB.prepare(`UPDATE ${table} SET updated_at = ? WHERE id = ?`).bind(nowIso(), id),
+    ])
+    c.executionCtx.waitUntil(deleteMediaBlobs(c.env.DB, [img.storage_path]))
+    return c.json({ message: 'Image removed.' })
   })
 
   router.post('/:id/reactions', requireAuth, async (c) => {

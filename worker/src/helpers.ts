@@ -5,6 +5,7 @@ export interface WorkerBindings extends Env {
   JWT_SECRET?: string
   MEDIA_SIGNING_SECRET?: string
   FRONTEND_URL?: string
+  YOUTUBE_API_KEY?: string
 }
 
 export interface ProfileRow {
@@ -333,6 +334,138 @@ export async function getReactionSummaries(
   return map
 }
 
+export interface SerializedNoteImage {
+  id: string
+  url: string
+  original_filename: string
+  mime_type: string
+  file_size: number
+  image_order: number
+  created_at: string
+}
+
+export async function getNoteImagesMap(
+  env: WorkerBindings,
+  contentType: 'opinion' | 'weekly_thought',
+  noteIds: string[],
+  viewerId: string,
+): Promise<Map<string, SerializedNoteImage[]>> {
+  const map = new Map<string, SerializedNoteImage[]>()
+  for (const nid of noteIds) map.set(nid, [])
+  if (noteIds.length === 0) return map
+
+  const placeholders = noteIds.map(() => '?').join(',')
+  const rows = await env.DB.prepare(
+    `SELECT id, note_id, storage_path, original_filename, mime_type, file_size, image_order, created_at
+     FROM note_images
+     WHERE note_type = ? AND note_id IN (${placeholders})
+     ORDER BY image_order ASC, created_at ASC`,
+  )
+    .bind(contentType, ...noteIds)
+    .all<{
+      id: string
+      note_id: string
+      storage_path: string
+      original_filename: string
+      mime_type: string
+      file_size: number
+      image_order: number
+      created_at: string
+    }>()
+
+  const signed = await Promise.all(
+    rows.results.map(async (r) => ({
+      noteId: r.note_id,
+      img: {
+        id: r.id,
+        url: await signMediaUrl(env, {
+          storagePath: r.storage_path,
+          viewerId,
+          contentType: 'note_image',
+          contentId: r.note_id,
+        }),
+        original_filename: r.original_filename,
+        mime_type: r.mime_type,
+        file_size: r.file_size,
+        image_order: r.image_order,
+        created_at: r.created_at,
+      },
+    })),
+  )
+
+  for (const entry of signed) {
+    const arr = map.get(entry.noteId)
+    if (arr) arr.push(entry.img)
+  }
+  return map
+}
+
+export interface NoteSong {
+  title: string
+  artist: string
+  cover_url: string | null
+  preview_url: string | null
+  link_url: string | null
+  youtube_id: string | null
+  start_sec: number | null
+  end_sec: number | null
+}
+
+const YOUTUBE_ID_RE = /^[A-Za-z0-9_-]{11}$/
+
+export function sanitizeYoutubeId(raw: unknown): string | null {
+  if (typeof raw !== 'string') return null
+  const trimmed = raw.trim()
+  return YOUTUBE_ID_RE.test(trimmed) ? trimmed : null
+}
+
+function sanitizeClipSeconds(raw: unknown, maxSec: number): number | null {
+  if (raw === null || raw === undefined || raw === '') return null
+  const n = Number(raw)
+  if (!Number.isFinite(n)) return null
+  return Math.round(Math.min(Math.max(n, 0), maxSec) * 10) / 10
+}
+
+export function sanitizeHttpsUrl(raw: unknown): string | null {
+  if (typeof raw !== 'string') return null
+  const trimmed = raw.trim().slice(0, 600)
+  if (!trimmed) return null
+  try {
+    const u = new URL(trimmed)
+    return u.protocol === 'https:' ? u.toString() : null
+  } catch {
+    return null
+  }
+}
+
+export function parseNoteSongInput(raw: unknown): NoteSong | null {
+  if (!raw || typeof raw !== 'object') return null
+  const obj = raw as Record<string, unknown>
+  const title = typeof obj.title === 'string' ? obj.title.trim().slice(0, 140) : ''
+  const artist = typeof obj.artist === 'string' ? obj.artist.trim().slice(0, 140) : ''
+  if (!title) return null
+  const youtubeId = sanitizeYoutubeId(obj.youtube_id)
+  const maxSec = youtubeId ? 3600 : 30
+  let startSec = sanitizeClipSeconds(obj.start_sec, maxSec)
+  let endSec = sanitizeClipSeconds(obj.end_sec, maxSec)
+  if (startSec !== null && endSec !== null) {
+    if (startSec >= maxSec - 1) startSec = maxSec - 1
+    if (endSec <= startSec + 1) endSec = Math.min(maxSec, Math.round((startSec + 1) * 10) / 10)
+  } else if (startSec !== null && startSec >= maxSec - 1) {
+    startSec = maxSec - 1
+  }
+  return {
+    title,
+    artist,
+    cover_url: sanitizeHttpsUrl(obj.cover_url),
+    preview_url: sanitizeHttpsUrl(obj.preview_url),
+    link_url: sanitizeHttpsUrl(obj.link_url),
+    youtube_id: youtubeId,
+    start_sec: startSec,
+    end_sec: endSec,
+  }
+}
+
 export async function serializeNote(params: {
   env: WorkerBindings
   item: {
@@ -342,6 +475,14 @@ export async function serializeNote(params: {
     content: string
     note_color: string
     week_label?: string | null
+    song_title?: string | null
+    song_artist?: string | null
+    song_cover_url?: string | null
+    song_preview_url?: string | null
+    song_link_url?: string | null
+    song_youtube_id?: string | null
+    song_start_sec?: number | null
+    song_end_sec?: number | null
     status: string
     visibility: string
     published_at: string | null
@@ -355,6 +496,7 @@ export async function serializeNote(params: {
   sharedDirectly?: boolean
   shareCount?: number
   reactions?: { counts: { resonate: number; insightful: number; heart: number }; my_reactions: string[] }
+  images?: SerializedNoteImage[]
 }) {
   const { env, item, contentType, author, viewerId, friendIds, sharedDirectly = false, shareCount = 0 } = params
   const isOwner = item.author_id === viewerId
@@ -398,6 +540,25 @@ export async function serializeNote(params: {
       counts: { resonate: 0, insightful: 0, heart: 0 },
       my_reactions: [],
     },
+    images: params.images || [],
+    song: item.song_title
+      ? {
+          title: item.song_title,
+          artist: item.song_artist || '',
+          cover_url: item.song_cover_url || null,
+          preview_url: item.song_preview_url || null,
+          link_url: item.song_link_url || null,
+          youtube_id: item.song_youtube_id || null,
+          start_sec:
+            item.song_start_sec !== null && item.song_start_sec !== undefined
+              ? Number(item.song_start_sec)
+              : null,
+          end_sec:
+            item.song_end_sec !== null && item.song_end_sec !== undefined
+              ? Number(item.song_end_sec)
+              : null,
+        }
+      : null,
   }
   if (isOwner) base.share_count = shareCount
   if (contentType === 'weekly_thought') base.week_label = item.week_label ?? null
