@@ -189,11 +189,20 @@ export function FriendsPage() {
                 key={u.id}
                 className="rounded-xl bg-[#FFFDF4] border-2 border-[#0B2559] p-4 flex items-center justify-between gap-3"
               >
-                <Link to={`/u/${u.username}`} className="min-w-0">
-                  <p className="font-bold text-sm text-[#111827] hover:text-[#227DFF] truncate">
-                    @{u.username}
-                  </p>
-                  <p className="text-xs text-[#4B5563] truncate">{u.display_name}</p>
+                <Link to={`/u/${u.username}`} className="flex items-center gap-3 min-w-0">
+                  {u.avatar_url && (
+                    <img
+                      src={u.avatar_url}
+                      alt={`@${u.username}`}
+                      className="w-9 h-9 rounded-full object-cover border border-[#0B2559]/40 shrink-0"
+                    />
+                  )}
+                  <div className="min-w-0">
+                    <p className="font-bold text-sm text-[#111827] hover:text-[#227DFF] truncate">
+                      @{u.username}
+                    </p>
+                    <p className="text-xs text-[#4B5563] truncate">{u.display_name}</p>
+                  </div>
                 </Link>
                 {u.relationship === 'friend' ? (
                   <span className="inline-flex items-center gap-1 rounded-full bg-[#B8FFF7] text-[#0B2559] border border-[#0B2559] px-2.5 py-1 text-xs font-bold shrink-0">
@@ -250,9 +259,18 @@ export function FriendsPage() {
                       key={r.id}
                       className="flex items-center justify-between gap-3 rounded-lg bg-[#E0F2FE] border border-[#0B2559]/30 p-3"
                     >
-                      <div className="min-w-0">
-                        <p className="font-bold text-sm text-[#111827]">@{r.other_username}</p>
-                        <p className="text-xs text-[#374151]">{r.other_display_name}</p>
+                      <div className="flex items-center gap-2.5 min-w-0">
+                        {r.other_avatar_url && (
+                          <img
+                            src={r.other_avatar_url}
+                            alt={`@${r.other_username}`}
+                            className="w-9 h-9 rounded-full object-cover border border-[#0B2559]/40 shrink-0"
+                          />
+                        )}
+                        <div className="min-w-0">
+                          <p className="font-bold text-sm text-[#111827] truncate">@{r.other_username}</p>
+                          <p className="text-xs text-[#374151] truncate">{r.other_display_name}</p>
+                        </div>
                       </div>
                       <div className="flex items-center gap-1.5 shrink-0">
                         <button
@@ -290,7 +308,16 @@ export function FriendsPage() {
                       key={r.id}
                       className="flex items-center justify-between gap-3 rounded-lg bg-white border border-[#111827]/20 px-3 py-2"
                     >
-                      <span className="text-sm font-bold text-[#111827]">@{r.other_username}</span>
+                      <div className="flex items-center gap-2 min-w-0">
+                        {r.other_avatar_url && (
+                          <img
+                            src={r.other_avatar_url}
+                            alt={`@${r.other_username}`}
+                            className="w-7 h-7 rounded-full object-cover border border-[#0B2559]/40 shrink-0"
+                          />
+                        )}
+                        <span className="text-sm font-bold text-[#111827] truncate">@{r.other_username}</span>
+                      </div>
                       <button
                         type="button"
                         onClick={() => void cancelRequest(r.id)}
@@ -322,13 +349,22 @@ export function FriendsPage() {
                     key={f.id}
                     className="flex items-center justify-between gap-3 rounded-lg bg-[#B8FFF7]/55 border border-[#0B2559]/30 p-3"
                   >
-                    <Link to={`/u/${f.username}`} className="min-w-0">
-                      <p className="font-bold text-sm text-[#111827] hover:text-[#227DFF]">
-                        @{f.username}
-                      </p>
-                      <p className="text-xs text-[#374151]">
-                        {f.display_name} · Friends since {formatShortDate(f.friends_since)}
-                      </p>
+                    <Link to={`/u/${f.username}`} className="flex items-center gap-3 min-w-0">
+                      {f.avatar_url && (
+                        <img
+                          src={f.avatar_url}
+                          alt={`@${f.username}`}
+                          className="w-9 h-9 rounded-full object-cover border border-[#0B2559]/40 shrink-0"
+                        />
+                      )}
+                      <div className="min-w-0">
+                        <p className="font-bold text-sm text-[#111827] hover:text-[#227DFF] truncate">
+                          @{f.username}
+                        </p>
+                        <p className="text-xs text-[#374151] truncate">
+                          {f.display_name} · Friends since {formatShortDate(f.friends_since)}
+                        </p>
+                      </div>
                     </Link>
                     <button
                       type="button"

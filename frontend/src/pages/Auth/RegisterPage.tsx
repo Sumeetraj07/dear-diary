@@ -13,6 +13,7 @@ export function RegisterPage() {
   const navigate = useNavigate()
   const [params] = useSearchParams()
   const inviteToken = params.get('invite') || undefined
+  const isAddingAccount = params.get('addAccount') === '1'
 
   const [displayName, setDisplayName] = useState('')
   const [username, setUsername] = useState('')
@@ -211,9 +212,20 @@ export function RegisterPage() {
             {submitting ? 'Creating account...' : 'Create account'}
           </button>
 
+          <p className="text-center text-[11px] text-[#4B5563] leading-relaxed">
+            By creating an account, you agree to our{' '}
+            <Link to="/privacy" className="font-bold text-[#1562D8] hover:underline">
+              Privacy Policy
+            </Link>
+            .
+          </p>
+
           <p className="text-center text-sm text-[#374151] pt-2">
             Already have an account?{' '}
-            <Link to="/login" className="font-bold text-[#227DFF] hover:underline">
+            <Link
+              to={isAddingAccount ? '/login?addAccount=1' : '/login'}
+              className="font-bold text-[#227DFF] hover:underline"
+            >
               Log in
             </Link>
           </p>

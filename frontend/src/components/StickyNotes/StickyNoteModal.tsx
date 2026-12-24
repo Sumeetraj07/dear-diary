@@ -1,9 +1,9 @@
 import { useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { Globe, ImagePlus, Loader2, Lock, Music2, Pause, Play, Search, Trash2, X } from 'lucide-react'
+import { AtSign, EyeOff, Globe, ImagePlus, Loader2, Lock, Music2, Pause, Play, Search, Trash2, X } from 'lucide-react'
 import { api } from '../../services/api'
 import { useDebounce } from '../../hooks/useDebounce'
-import type { NoteImageItem, NoteSong, OpinionItem } from '../../types'
+import type { FriendItem, NoteImageItem, NoteSong, OpinionItem, PublicProfile } from '../../types'
 import { NOTE_COLORS, formatBytes } from '../../utils/validation'
 import { YouTubeClipPlayer, type YouTubeClipPlayerHandle } from './YouTubeClipPlayer'
 
@@ -21,6 +21,8 @@ interface StickyNoteModalProps {
     publishNow: boolean
     newFiles: File[]
     song: NoteSong | null
+    completely_anonymous: boolean
+    tagged_usernames: string[]
   }) => Promise<void>
   onRemoveExistingImage?: (noteId: string, imageId: string) => Promise<void>
 }
@@ -50,6 +52,16 @@ export function StickyNoteModal({
   const [content, setContent] = useState('')
   const [noteColor, setNoteColor] = useState<string>('#B8FFF7')
   const [weekLabel, setWeekLabel] = useState('')
+  const [completelyAnonymous, setCompletelyAnonymous] = useState(false)
+  const [friends, setFriends] = useState<FriendItem[]>([])
+  const [taggedUsernames, setTaggedUsernames] = useState<string[]>([])
+  const [mentionQuery, setMentionQuery] = useState<string | null>(null)
+  const [tagSearch, setTagSearch] = useState('')
+  const [userSuggestions, setUserSuggestions] = useState<PublicProfile[]>([])
+  const [tagPickerOpen, setTagPickerOpen] = useState(false)
+  const textareaRef = useRef<HTMLTextAreaElement>(null)
+  const activeTagQuery = (mentionQuery ?? (tagPickerOpen ? tagSearch.trim().replace(/^@+/, '').toLowerCase() : '')).trim()
+  const debouncedTagQuery = useDebounce(activeTagQuery, 220)
   const [existingImages, setExistingImages] = useState<NoteImageItem[]>([])
   const [newFiles, setNewFiles] = useState<File[]>([])
   const [previewUrls, setPreviewUrls] = useState<string[]>([])
@@ -91,6 +103,20 @@ export function StickyNoteModal({
       setContent(initial?.content || '')
       setNoteColor(initial?.note_color || (mode === 'weekly_thought' ? '#C4FFF9' : '#B8FFF7'))
       setWeekLabel(initial?.week_label || '')
+      setCompletelyAnonymous(Boolean(initial?.completely_anonymous))
+      setTaggedUsernames(
+        (initial?.tagged_users || [])
+          .map((t) => t.username)
+          .filter((u): u is string => Boolean(u)),
+      )
+      setMentionQuery(null)
+      setTagSearch('')
+      setUserSuggestions([])
+      setTagPickerOpen(false)
+      api
+        .listFriends()
+        .then((list) => setFriends(list || []))
+        .catch(() => setFriends([]))
       setExistingImages(initial?.images || [])
       setNewFiles([])
       const initSong = initial?.song || null
@@ -117,6 +143,29 @@ export function StickyNoteModal({
       setPreviewPlaying(false)
     }
   }, [open, initial, mode])
+
+  useEffect(() => {
+    if (!open || (!tagPickerOpen && mentionQuery === null)) {
+      setUserSuggestions([])
+      return
+    }
+    if (debouncedTagQuery.length < 2) {
+      setUserSuggestions([])
+      return
+    }
+    let active = true
+    api
+      .searchUsers(debouncedTagQuery)
+      .then((res) => {
+        if (active) setUserSuggestions(res || [])
+      })
+      .catch(() => {
+        if (active) setUserSuggestions([])
+      })
+    return () => {
+      active = false
+    }
+  }, [open, tagPickerOpen, mentionQuery, debouncedTagQuery])
 
   useEffect(() => {
     if (!open) return
@@ -285,6 +334,8 @@ export function StickyNoteModal({
       publishNow,
       newFiles,
       song: songPayload,
+      completely_anonymous: completelyAnonymous,
+      tagged_usernames: taggedUsernames,
     })
   }
 
@@ -465,18 +516,218 @@ export function StickyNoteModal({
           )}
 
           <div>
-            <label htmlFor="sticky-content" className="block text-sm font-bold text-[#111827] mb-1">
-              Your thought
-            </label>
+            <div className="flex flex-wrap items-center justify-between gap-2 mb-1">
+              <label htmlFor="sticky-content" className="block text-sm font-bold text-[#111827]">
+                Your thought
+              </label>
+              {friends.length > 0 || tagPickerOpen ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setTagPickerOpen((v) => !v)
+                    setTagSearch('')
+                  }}
+                  className="inline-flex items-center gap-1 rounded-full border border-[#0B2559]/40 bg-white/85 hover:bg-[#E0F2FE] px-2.5 py-0.5 text-[11px] font-bold text-[#1562D8] cursor-pointer"
+                >
+                  <AtSign className="w-3 h-3" />
+                  {tagPickerOpen ? 'Close tags' : 'Tag friends'}
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => setTagPickerOpen(true)}
+                  className="inline-flex items-center gap-1 rounded-full border border-[#0B2559]/40 bg-white/85 hover:bg-[#E0F2FE] px-2.5 py-0.5 text-[11px] font-bold text-[#1562D8] cursor-pointer"
+                >
+                  <AtSign className="w-3 h-3" /> Tag friends
+                </button>
+              )}
+            </div>
             <textarea
+              ref={textareaRef}
               id="sticky-content"
               rows={5}
               value={content}
-              onChange={(e) => setContent(e.target.value)}
+              onChange={(e) => {
+                const val = e.target.value
+                setContent(val)
+                const caret = e.target.selectionStart ?? val.length
+                const before = val.slice(0, caret)
+                const match = before.match(/(?:^|[^a-zA-Z0-9_])@([a-z0-9_]*)$/i)
+                setMentionQuery(match ? match[1].toLowerCase() : null)
+              }}
+              onClick={(e) => {
+                const el = e.currentTarget
+                const before = el.value.slice(0, el.selectionStart ?? el.value.length)
+                const match = before.match(/(?:^|[^a-zA-Z0-9_])@([a-z0-9_]*)$/i)
+                setMentionQuery(match ? match[1].toLowerCase() : null)
+              }}
               maxLength={5000}
-              placeholder="Write freely. Nothing is published unless you explicitly choose to publish it."
+              placeholder="Write freely — type @ and 2–3 letters to pick a friend. Nothing is published unless you choose to publish it."
               className="dd-input resize-y leading-relaxed"
             />
+
+            {/* Inline @mention autocomplete or searchable Tag Friends picker */}
+            {(mentionQuery !== null || tagPickerOpen) && (() => {
+              const q = (mentionQuery ?? tagSearch.trim().replace(/^@+/, '')).toLowerCase()
+              const friendMatches = friends.filter(
+                (f) =>
+                  !taggedUsernames.includes(f.username.toLowerCase()) &&
+                  (!q ||
+                    f.username.toLowerCase().includes(q) ||
+                    f.display_name.toLowerCase().includes(q)),
+              )
+              const friendIdSet = new Set(friends.map((f) => f.id))
+              const otherMatches =
+                q.length >= 2
+                  ? userSuggestions.filter(
+                      (u) => !friendIdSet.has(u.id) && !taggedUsernames.includes(u.username.toLowerCase()),
+                    )
+                  : []
+
+              const selectFriend = (f: { username: string }) => {
+                const uname = f.username.toLowerCase()
+                setTaggedUsernames((prev) =>
+                  prev.includes(uname) || prev.length >= 10 ? prev : [...prev, uname],
+                )
+                if (mentionQuery !== null) {
+                  const caret = textareaRef.current?.selectionStart ?? content.length
+                  const before = content.slice(0, caret)
+                  const after = content.slice(caret)
+                  const replaced = before.replace(/@[a-z0-9_]*$/i, `@${f.username} `)
+                  setContent(replaced + after)
+                  setMentionQuery(null)
+                } else if (!content.toLowerCase().includes(`@${uname}`)) {
+                  setContent((prev) =>
+                    prev && !/\s$/.test(prev)
+                      ? `${prev} @${f.username} `
+                      : `${prev}@${f.username} `,
+                  )
+                }
+                setTagSearch('')
+                setTagPickerOpen(false)
+              }
+
+              return (
+                <div className="mt-1.5 rounded-lg border-2 border-[#0B2559]/35 bg-white shadow-sm overflow-hidden">
+                  {tagPickerOpen && mentionQuery === null && (
+                    <div className="p-2 border-b border-[#111827]/10 bg-[#F9FAFB]">
+                      <div className="relative">
+                        <Search className="w-3.5 h-3.5 text-[#4B5563] absolute left-2.5 top-1/2 -translate-y-1/2" />
+                        <input
+                          type="text"
+                          value={tagSearch}
+                          onChange={(e) => setTagSearch(e.target.value)}
+                          placeholder="Type 2–3 letters of a username or name..."
+                          className="dd-input pl-8 py-1.5 text-xs"
+                          autoFocus
+                        />
+                      </div>
+                    </div>
+                  )}
+
+                  {friendMatches.length === 0 && otherMatches.length === 0 ? (
+                    <p className="px-3 py-2.5 text-xs text-[#4B5563]">
+                      {friends.length === 0 && q.length < 2
+                        ? 'Type 2–3 letters to look up users, or accept a friend first to tag them.'
+                        : 'No matching friends found.'}
+                    </p>
+                  ) : (
+                    <ul className="max-h-44 overflow-y-auto divide-y divide-[#111827]/10">
+                      {friendMatches.slice(0, 6).map((f) => (
+                        <li key={f.id}>
+                          <button
+                            type="button"
+                            onClick={() => selectFriend(f)}
+                            className="w-full px-3 py-2 flex items-center justify-between gap-2 hover:bg-[#E0F2FE] text-left cursor-pointer"
+                          >
+                            <span className="flex items-center gap-2 min-w-0">
+                              {f.avatar_url ? (
+                                <img
+                                  src={f.avatar_url}
+                                  alt={`@${f.username}`}
+                                  className="w-7 h-7 rounded-full object-cover border border-[#0B2559]/40 shrink-0"
+                                />
+                              ) : (
+                                <span className="w-7 h-7 rounded-full bg-[#227DFF] text-[#F7FE53] border border-[#0B2559]/40 flex items-center justify-center font-hand text-lg font-bold shrink-0">
+                                  {f.display_name.charAt(0).toUpperCase()}
+                                </span>
+                              )}
+                              <span className="min-w-0">
+                                <span className="block text-xs font-bold text-[#111827] truncate">
+                                  @{f.username}
+                                </span>
+                                <span className="block text-[10px] text-[#4B5563] truncate">
+                                  {f.display_name} · Friend
+                                </span>
+                              </span>
+                            </span>
+                            <span className="text-[11px] font-bold text-[#1562D8] shrink-0">Tag</span>
+                          </button>
+                        </li>
+                      ))}
+
+                      {otherMatches.slice(0, 4).map((u) => (
+                        <li key={u.id} className="bg-[#F9FAFB]/70">
+                          <div className="w-full px-3 py-2 flex items-center justify-between gap-2">
+                            <span className="flex items-center gap-2 min-w-0 opacity-80">
+                              {u.avatar_url ? (
+                                <img
+                                  src={u.avatar_url}
+                                  alt={`@${u.username}`}
+                                  className="w-7 h-7 rounded-full object-cover border border-[#0B2559]/30 shrink-0"
+                                />
+                              ) : (
+                                <span className="w-7 h-7 rounded-full bg-[#E5E7EB] text-[#374151] border border-[#0B2559]/25 flex items-center justify-center font-hand text-lg font-bold shrink-0">
+                                  {u.display_name.charAt(0).toUpperCase()}
+                                </span>
+                              )}
+                              <span className="min-w-0">
+                                <span className="block text-xs font-bold text-[#374151] truncate">
+                                  @{u.username}
+                                </span>
+                                <span className="block text-[10px] text-[#6B7280] truncate">
+                                  {u.display_name}
+                                </span>
+                              </span>
+                            </span>
+                            <span className="text-[10px] font-semibold text-[#6B7280] shrink-0">
+                              Add friend to tag
+                            </span>
+                          </div>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </div>
+              )
+            })()}
+
+            {taggedUsernames.length > 0 && (
+              <div className="mt-2 flex flex-wrap items-center gap-1.5">
+                <span className="text-[11px] font-bold text-[#0B2559]">Tagged:</span>
+                {taggedUsernames.map((uname) => (
+                  <span
+                    key={uname}
+                    className="inline-flex items-center gap-1 rounded-full bg-[#227DFF] text-white border border-[#0B2559] px-2.5 py-0.5 text-[11px] font-bold"
+                  >
+                    @{uname}
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setTaggedUsernames((prev) => prev.filter((x) => x !== uname))
+                      }
+                      aria-label={`Remove tag @${uname}`}
+                      className="hover:text-[#F7FE53] cursor-pointer"
+                    >
+                      <X className="w-3 h-3" />
+                    </button>
+                  </span>
+                ))}
+                <span className="text-[10px] text-[#374151]">
+                  (Mutuals & tagged see @name; others see Anonymous)
+                </span>
+              </div>
+            )}
           </div>
 
           {/* Multiple Image Attachments */}
@@ -890,11 +1141,54 @@ export function StickyNoteModal({
             </div>
           </div>
 
+          {/* Completely Anonymous toggle (hides username & avatar even from accepted friends) */}
+          <label
+            className={`flex items-start gap-3 rounded-lg border-2 p-3.5 cursor-pointer transition-colors ${
+              completelyAnonymous
+                ? 'bg-[#0B2559] border-[#0B2559] text-white'
+                : 'bg-white/85 border-[#0B2559]/35 text-[#111827] hover:bg-white'
+            }`}
+          >
+            <input
+              type="checkbox"
+              checked={completelyAnonymous}
+              onChange={(e) => setCompletelyAnonymous(e.target.checked)}
+              className="mt-0.5 w-4 h-4 accent-[#F7FE53] shrink-0"
+            />
+            <div className="min-w-0">
+              <p
+                className={`text-sm font-bold flex items-center gap-1.5 ${
+                  completelyAnonymous ? 'text-[#F7FE53]' : 'text-[#0B2559]'
+                }`}
+              >
+                <EyeOff className="w-4 h-4 shrink-0" /> Post completely Anonymous
+              </p>
+              <p
+                className={`text-xs mt-0.5 leading-relaxed ${
+                  completelyAnonymous ? 'text-white/90' : 'text-[#374151]'
+                }`}
+              >
+                Even your accepted friends won’t see your username, display name, or profile photo
+                on this note — enforced by the backend API.
+              </p>
+            </div>
+          </label>
+
           <div className="rounded-lg bg-white/70 border border-[#0B2559]/25 p-3 text-xs text-[#1F2937] leading-relaxed">
-            <strong>Privacy reminder:</strong> Published notes appear on the Opinion Wall. Accepted
-            friends can see your username; everyone else sees <strong>Anonymous</strong> (enforced
-            by the backend API). Avoid attaching photos that reveal your identity if you want to stay
-            anonymous.
+            {completelyAnonymous ? (
+              <>
+                <strong>Completely Anonymous mode is ON:</strong> When published, everyone —
+                including your accepted friends — sees <strong>Anonymous</strong> with no profile
+                photo or username. Avoid attaching photos that reveal your identity.
+              </>
+            ) : (
+              <>
+                <strong>Privacy reminder:</strong> Published notes appear on the Opinion Wall.
+                Accepted friends can see your username and profile photo; everyone else sees{' '}
+                <strong>Anonymous</strong> (enforced by the backend API). Avoid attaching photos
+                that reveal your identity if you want to stay anonymous.
+              </>
+            )}
           </div>
 
           {error && (

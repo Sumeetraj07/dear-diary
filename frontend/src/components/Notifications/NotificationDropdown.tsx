@@ -19,6 +19,9 @@ export function resolveNotificationLink(n: NotificationItem): string {
     case 'opinion_shared':
     case 'weekly_thought_shared':
       return '/shared'
+    case 'opinion_tagged':
+    case 'weekly_thought_tagged':
+      return '/opinions/feed'
     default:
       return '/notifications'
   }

@@ -466,6 +466,61 @@ export function parseNoteSongInput(raw: unknown): NoteSong | null {
   }
 }
 
+export interface RawNoteTag {
+  user_id: string
+  username: string
+  display_name: string
+  avatar_path: string | null
+}
+
+export interface SerializedNoteTag {
+  username: string | null
+  display_name: string
+  avatar_url: string | null
+  is_anonymous: boolean
+}
+
+export async function getNoteTagsMap(
+  db: D1Database,
+  contentType: 'opinion' | 'weekly_thought',
+  noteIds: string[],
+): Promise<Map<string, RawNoteTag[]>> {
+  const out = new Map<string, RawNoteTag[]>()
+  if (noteIds.length === 0) return out
+  const placeholders = noteIds.map(() => '?').join(',')
+  const rows = await db
+    .prepare(
+      `SELECT nt.content_id, p.id AS user_id, p.username, p.display_name, p.avatar_path
+       FROM note_tags nt
+       JOIN profiles p ON p.id = nt.tagged_user_id
+       WHERE nt.content_type = ? AND nt.content_id IN (${placeholders})
+       ORDER BY nt.created_at ASC`,
+    )
+    .bind(contentType, ...noteIds)
+    .all<{
+      content_id: string
+      user_id: string
+      username: string
+      display_name: string
+      avatar_path: string | null
+    }>()
+  for (const r of rows.results) {
+    const arr = out.get(r.content_id) || []
+    arr.push({
+      user_id: r.user_id,
+      username: r.username,
+      display_name: r.display_name,
+      avatar_path: r.avatar_path,
+    })
+    out.set(r.content_id, arr)
+  }
+  return out
+}
+
+function escapeRegExp(s: string): string {
+  return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+}
+
 export async function serializeNote(params: {
   env: WorkerBindings
   item: {
@@ -483,6 +538,7 @@ export async function serializeNote(params: {
     song_youtube_id?: string | null
     song_start_sec?: number | null
     song_end_sec?: number | null
+    hide_from_friends?: number | null
     status: string
     visibility: string
     published_at: string | null
@@ -497,25 +553,65 @@ export async function serializeNote(params: {
   shareCount?: number
   reactions?: { counts: { resonate: number; insightful: number; heart: number }; my_reactions: string[] }
   images?: SerializedNoteImage[]
+  tags?: RawNoteTag[]
 }) {
   const { env, item, contentType, author, viewerId, friendIds, sharedDirectly = false, shareCount = 0 } = params
   const isOwner = item.author_id === viewerId
-  const isFriend = !isOwner && friendIds.has(item.author_id)
-  const reveal = isOwner || isFriend || (sharedDirectly && item.status !== 'published')
+  const isCompletelyAnon = Boolean(item.hide_from_friends)
+  const isFriend = !isOwner && !isCompletelyAnon && friendIds.has(item.author_id)
+  const reveal =
+    isOwner || (!isCompletelyAnon && (isFriend || (sharedDirectly && item.status !== 'published')))
 
   const authorStatus = isOwner
     ? 'you'
     : isFriend
       ? 'friend'
-      : sharedDirectly && item.status !== 'published'
+      : !isCompletelyAnon && sharedDirectly && item.status !== 'published'
         ? 'shared_by'
         : 'anonymous'
+
+  // Strict server-side masking for @tagged friends:
+  // Visible ONLY to: author, tagged friend themselves, or mutual friends of BOTH (when not completely anonymous).
+  let safeTitle = item.title
+  let safeContent = item.content
+  const serializedTags: SerializedNoteTag[] = []
+  for (const tag of params.tags || []) {
+    const canRevealTag =
+      isOwner ||
+      viewerId === tag.user_id ||
+      (!isCompletelyAnon && friendIds.has(item.author_id) && friendIds.has(tag.user_id))
+    if (canRevealTag) {
+      serializedTags.push({
+        username: tag.username,
+        display_name: tag.display_name,
+        avatar_url: tag.avatar_path
+          ? await signMediaUrl(env, {
+              storagePath: tag.avatar_path,
+              viewerId,
+              contentType: 'avatar',
+              contentId: tag.user_id,
+            })
+          : null,
+        is_anonymous: false,
+      })
+    } else {
+      const re = new RegExp(`(^|[^a-zA-Z0-9_])@${escapeRegExp(tag.username)}(?![a-zA-Z0-9_])`, 'gi')
+      safeTitle = safeTitle.replace(re, '$1Anonymous')
+      safeContent = safeContent.replace(re, '$1Anonymous')
+      serializedTags.push({
+        username: null,
+        display_name: 'Anonymous',
+        avatar_url: null,
+        is_anonymous: true,
+      })
+    }
+  }
 
   const base: Record<string, unknown> = {
     id: item.id,
     content_type: contentType,
-    title: item.title,
-    content: item.content,
+    title: safeTitle,
+    content: safeContent,
     note_color: item.note_color,
     status: item.status,
     visibility: item.visibility,
@@ -541,6 +637,7 @@ export async function serializeNote(params: {
       my_reactions: [],
     },
     images: params.images || [],
+    tagged_users: serializedTags,
     song: item.song_title
       ? {
           title: item.song_title,
@@ -560,7 +657,10 @@ export async function serializeNote(params: {
         }
       : null,
   }
-  if (isOwner) base.share_count = shareCount
+  if (isOwner) {
+    base.share_count = shareCount
+    base.completely_anonymous = isCompletelyAnon
+  }
   if (contentType === 'weekly_thought') base.week_label = item.week_label ?? null
   return base
 }

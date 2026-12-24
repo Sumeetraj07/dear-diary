@@ -84,17 +84,26 @@ export function DashboardPage() {
       {/* Personal Welcome Banner */}
       <section className="dd-blue-panel p-6 sm:p-9 lg:p-10">
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-6">
-          <div>
-            <p className="font-note text-lg text-[#F7FE53]">
-              Prima che diventi un ricordo · @{user?.username}
-            </p>
-            <h1 className="font-hand text-5xl sm:text-6xl font-bold text-white leading-tight mt-1">
-              Welcome back, {user?.display_name}
-            </h1>
-            <p className="text-white/95 text-sm sm:text-base mt-2 max-w-2xl leading-relaxed">
-              Your thoughts, drafts, stories, and photo pages remain strictly private until you
-              choose to publish or share them with a specific <strong>@username</strong>.
-            </p>
+          <div className="flex items-center gap-4">
+            {user?.avatar_url && (
+              <img
+                src={user.avatar_url}
+                alt={`@${user.username}`}
+                className="w-16 h-16 sm:w-20 sm:h-20 rounded-full object-cover border-2 border-[#0B2559] shadow-[3px_3px_0px_#0B2559] shrink-0"
+              />
+            )}
+            <div>
+              <p className="font-note text-lg text-[#F7FE53]">
+                Prima che diventi un ricordo · @{user?.username}
+              </p>
+              <h1 className="font-hand text-5xl sm:text-6xl font-bold text-white leading-tight mt-1">
+                Welcome back, {user?.display_name}
+              </h1>
+              <p className="text-white/95 text-sm sm:text-base mt-2 max-w-2xl leading-relaxed">
+                Your thoughts, drafts, stories, and photo pages remain strictly private until you
+                choose to publish or share them with a specific <strong>@username</strong>.
+              </p>
+            </div>
           </div>
 
           <div className="flex flex-wrap gap-2.5 shrink-0">

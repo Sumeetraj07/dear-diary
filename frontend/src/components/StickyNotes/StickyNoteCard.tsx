@@ -1,10 +1,13 @@
 import { useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import {
+  Ban,
   ChevronLeft,
   ChevronRight,
   Edit3,
   ExternalLink,
+  EyeOff,
+  Flag,
   Globe,
   Heart,
   Instagram,
@@ -36,6 +39,8 @@ interface StickyNoteCardProps {
   onShareStory?: (item: OpinionItem) => void
   onDelete?: (item: OpinionItem) => void
   onReact?: (item: OpinionItem, reaction: ReactionType) => void
+  onReport?: (item: OpinionItem) => void
+  onBlockAuthor?: (item: OpinionItem) => void
   rotationClass?: string
 }
 
@@ -60,6 +65,8 @@ export function StickyNoteCard({
   onShareStory,
   onDelete,
   onReact,
+  onReport,
+  onBlockAuthor,
   rotationClass = '',
 }: StickyNoteCardProps) {
   const isAnon = item.author_status === 'anonymous'
@@ -150,6 +157,11 @@ export function StickyNoteCard({
               visibility={item.visibility}
               shareCount={item.share_count || 0}
             />
+            {item.is_owner && item.completely_anonymous && (
+              <span className="inline-flex items-center gap-1 text-[11px] font-bold text-[#111827] bg-white/75 px-2 py-0.5 rounded-full border border-[#0B2559]/35">
+                <EyeOff className="w-3 h-3" /> Completely Anonymous
+              </span>
+            )}
             {item.week_label && (
               <span className="text-[11px] font-bold uppercase tracking-wide text-[#0B2559]/80 bg-white/60 px-2 py-0.5 rounded-full border border-[#0B2559]/20">
                 {item.week_label}
@@ -163,6 +175,39 @@ export function StickyNoteCard({
           <p className="text-sm text-[#1F2937] whitespace-pre-wrap break-words leading-relaxed">
             {item.content}
           </p>
+
+          {/* Tagged friends (masked server-side as Anonymous for non-mutual viewers) */}
+          {item.tagged_users && item.tagged_users.length > 0 && (
+            <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
+              <span className="text-[10px] font-bold uppercase tracking-wide text-[#0B2559]/75">
+                Tagged:
+              </span>
+              {item.tagged_users.map((tag, idx) =>
+                tag.is_anonymous || !tag.username ? (
+                  <span
+                    key={`anon-${idx}`}
+                    className="inline-flex items-center gap-1 rounded-full bg-white/70 border border-[#0B2559]/25 px-2 py-0.5 text-[11px] font-bold text-[#4B5563]"
+                  >
+                    <ShieldAlert className="w-3 h-3" /> Anonymous
+                  </span>
+                ) : (
+                  <span
+                    key={tag.username}
+                    className="inline-flex items-center gap-1 rounded-full bg-[#227DFF]/15 border border-[#0B2559]/30 px-2 py-0.5 text-[11px] font-bold text-[#0B2559]"
+                  >
+                    {tag.avatar_url && (
+                      <img
+                        src={tag.avatar_url}
+                        alt={`@${tag.username}`}
+                        className="w-3.5 h-3.5 rounded-full object-cover"
+                      />
+                    )}
+                    @{tag.username}
+                  </span>
+                ),
+              )}
+            </div>
+          )}
 
           {/* Mini Instagram-style Song Sticker */}
           {item.song && (
@@ -269,12 +314,28 @@ export function StickyNoteCard({
               <span className="inline-flex items-center gap-1.5">
                 {item.author_status === 'you' ? (
                   <>
-                    <UserCheck className="w-3.5 h-3.5 text-[#1562D8]" />
+                    {item.author_avatar_url ? (
+                      <img
+                        src={item.author_avatar_url}
+                        alt={item.author_display}
+                        className="w-5 h-5 rounded-full object-cover border border-[#0B2559]/50 shrink-0"
+                      />
+                    ) : (
+                      <UserCheck className="w-3.5 h-3.5 text-[#1562D8]" />
+                    )}
                     <span>You ({item.author_display})</span>
                   </>
                 ) : item.author_status === 'friend' ? (
                   <>
-                    <UserCheck className="w-3.5 h-3.5 text-[#047857]" />
+                    {item.author_avatar_url ? (
+                      <img
+                        src={item.author_avatar_url}
+                        alt={item.author_display}
+                        className="w-5 h-5 rounded-full object-cover border border-[#0B2559]/50 shrink-0"
+                      />
+                    ) : (
+                      <UserCheck className="w-3.5 h-3.5 text-[#047857]" />
+                    )}
                     <span>{item.author_display} · Friend</span>
                   </>
                 ) : isAnon ? (
@@ -284,7 +345,15 @@ export function StickyNoteCard({
                   </>
                 ) : (
                   <>
-                    <Lock className="w-3.5 h-3.5 text-[#1562D8]" />
+                    {item.author_avatar_url ? (
+                      <img
+                        src={item.author_avatar_url}
+                        alt={item.author_display}
+                        className="w-5 h-5 rounded-full object-cover border border-[#0B2559]/50 shrink-0"
+                      />
+                    ) : (
+                      <Lock className="w-3.5 h-3.5 text-[#1562D8]" />
+                    )}
                     <span>Shared by {item.author_display}</span>
                   </>
                 )}
@@ -331,6 +400,32 @@ export function StickyNoteCard({
                 >
                   <Instagram className="w-3.5 h-3.5" /> Share Image
                 </button>
+              )}
+              {!item.is_owner && (onReport || onBlockAuthor) && (
+                <div className="flex items-center gap-1 w-full sm:w-auto pt-1 sm:pt-0">
+                  {onReport && (
+                    <button
+                      type="button"
+                      onClick={() => onReport(item)}
+                      title="Report inappropriate content"
+                      aria-label="Report note"
+                      className="inline-flex items-center gap-1 rounded-full border border-[#991B1B]/35 bg-white/75 hover:bg-[#FEE2E2] px-2.5 py-1 text-[11px] font-bold text-[#991B1B] cursor-pointer"
+                    >
+                      <Flag className="w-3 h-3" /> Report
+                    </button>
+                  )}
+                  {onBlockAuthor && (
+                    <button
+                      type="button"
+                      onClick={() => onBlockAuthor(item)}
+                      title="Block author and hide their posts"
+                      aria-label="Block author"
+                      className="inline-flex items-center gap-1 rounded-full border border-[#0B2559]/30 bg-white/75 hover:bg-[#E5E7EB] px-2.5 py-1 text-[11px] font-bold text-[#374151] cursor-pointer"
+                    >
+                      <Ban className="w-3 h-3" /> Block
+                    </button>
+                  )}
+                </div>
               )}
             </div>
           )}

@@ -16,23 +16,32 @@ export const usersRoutes = new Hono<AppContext>()
 export const friendsRoutes = new Hono<AppContext>()
 
 async function relationshipBetween(db: D1Database, meId: string, otherId: string) {
-  if (meId === otherId) return { relationship: 'self', pending_request_id: null }
-  if (await areFriends(db, meId, otherId)) return { relationship: 'friend', pending_request_id: null }
+  if (meId === otherId) return { relationship: 'self', pending_request_id: null, is_blocked: false }
+  const blockRow = await db
+    .prepare('SELECT id FROM user_blocks WHERE blocker_id = ? AND blocked_id = ?')
+    .bind(meId, otherId)
+    .first<{ id: string }>()
+  if (blockRow) {
+    return { relationship: 'none', pending_request_id: null, is_blocked: true, block_id: blockRow.id }
+  }
+  if (await areFriends(db, meId, otherId)) {
+    return { relationship: 'friend', pending_request_id: null, is_blocked: false }
+  }
   const sent = await db
     .prepare(
       "SELECT id FROM friend_requests WHERE sender_id = ? AND receiver_id = ? AND status = 'pending'",
     )
     .bind(meId, otherId)
     .first<{ id: string }>()
-  if (sent) return { relationship: 'pending_sent', pending_request_id: sent.id }
+  if (sent) return { relationship: 'pending_sent', pending_request_id: sent.id, is_blocked: false }
   const recv = await db
     .prepare(
       "SELECT id FROM friend_requests WHERE sender_id = ? AND receiver_id = ? AND status = 'pending'",
     )
     .bind(otherId, meId)
     .first<{ id: string }>()
-  if (recv) return { relationship: 'pending_received', pending_request_id: recv.id }
-  return { relationship: 'none', pending_request_id: null }
+  if (recv) return { relationship: 'pending_received', pending_request_id: recv.id, is_blocked: false }
+  return { relationship: 'none', pending_request_id: null, is_blocked: false }
 }
 
 async function toPublicProfile(
@@ -68,14 +77,29 @@ usersRoutes.get('/search', requireAuth, async (c) => {
 
   const rows = await c.env.DB.prepare(
     excludeSelf
-      ? `SELECT * FROM profiles
-         WHERE id <> ? AND (lower(username) LIKE ? OR lower(display_name) LIKE ?)
-         ORDER BY (lower(username) <> ?) ASC, username ASC LIMIT ?`
-      : `SELECT * FROM profiles
-         WHERE (lower(username) LIKE ? OR lower(display_name) LIKE ?)
-         ORDER BY (lower(username) <> ?) ASC, username ASC LIMIT ?`,
+      ? `SELECT p.* FROM profiles p
+         WHERE p.id <> ?
+           AND NOT EXISTS (
+             SELECT 1 FROM user_blocks b
+             WHERE (b.blocker_id = ? AND b.blocked_id = p.id)
+                OR (b.blocker_id = p.id AND b.blocked_id = ?)
+           )
+           AND (lower(p.username) LIKE ? OR lower(p.display_name) LIKE ?)
+         ORDER BY (lower(p.username) <> ?) ASC, p.username ASC LIMIT ?`
+      : `SELECT p.* FROM profiles p
+         WHERE NOT EXISTS (
+             SELECT 1 FROM user_blocks b
+             WHERE (b.blocker_id = ? AND b.blocked_id = p.id)
+                OR (b.blocker_id = p.id AND b.blocked_id = ?)
+           )
+           AND (lower(p.username) LIKE ? OR lower(p.display_name) LIKE ?)
+         ORDER BY (lower(p.username) <> ?) ASC, p.username ASC LIMIT ?`,
   )
-    .bind(...(excludeSelf ? [me.id, pattern, pattern, raw, limit] : [pattern, pattern, raw, limit]))
+    .bind(
+      ...(excludeSelf
+        ? [me.id, me.id, me.id, pattern, pattern, raw, limit]
+        : [me.id, me.id, pattern, pattern, raw, limit]),
+    )
     .all<ProfileRow>()
 
   const out = await Promise.all(rows.results.map((r) => toPublicProfile(c.env, me.id, r)))
@@ -149,6 +173,97 @@ usersRoutes.get('/summary', requireAuth, async (c) => {
     recent_pages: recentPages.results,
     recent_opinions: recentOpinions.results,
   })
+})
+
+// --- BLOCKED USERS (registered before /:username so routes don't collide) ---
+usersRoutes.get('/blocks', requireAuth, async (c) => {
+  const me = c.get('user')
+  const rows = await c.env.DB.prepare(
+    `SELECT b.id, b.is_anonymous_block, b.created_at,
+            p.id AS blocked_id, p.username, p.display_name, p.avatar_path
+     FROM user_blocks b
+     JOIN profiles p ON p.id = b.blocked_id
+     WHERE b.blocker_id = ?
+     ORDER BY b.created_at DESC`,
+  )
+    .bind(me.id)
+    .all<{
+      id: string
+      is_anonymous_block: number
+      created_at: string
+      blocked_id: string
+      username: string
+      display_name: string
+      avatar_path: string | null
+    }>()
+
+  const items = await Promise.all(
+    rows.results.map(async (r) => {
+      const isAnon = r.is_anonymous_block === 1
+      return {
+        id: r.id,
+        is_anonymous: isAnon,
+        username: isAnon ? null : r.username,
+        display_name: isAnon ? 'Anonymous user' : r.display_name,
+        avatar_url:
+          !isAnon && r.avatar_path
+            ? await signMediaUrl(c.env, {
+                storagePath: r.avatar_path,
+                viewerId: me.id,
+                contentType: 'avatar',
+                contentId: r.blocked_id,
+              })
+            : null,
+        created_at: r.created_at,
+      }
+    }),
+  )
+  return c.json({ items })
+})
+
+usersRoutes.delete('/blocks/:blockId', requireAuth, async (c) => {
+  const me = c.get('user')
+  const blockId = c.req.param('blockId') ?? ''
+  const row = await c.env.DB.prepare(
+    'SELECT id FROM user_blocks WHERE id = ? AND blocker_id = ?',
+  )
+    .bind(blockId, me.id)
+    .first<{ id: string }>()
+  if (!row) throw new ApiError(404, 'not_found', 'Block entry not found.')
+  await c.env.DB.prepare('DELETE FROM user_blocks WHERE id = ?').bind(blockId).run()
+  return c.json({ message: 'User unblocked.' })
+})
+
+usersRoutes.post('/:username/block', requireAuth, async (c) => {
+  const me = c.get('user')
+  const norm = normalizeUsername(c.req.param('username') ?? '')
+  const target = await c.env.DB.prepare('SELECT id, username FROM profiles WHERE lower(username) = ?')
+    .bind(norm)
+    .first<{ id: string; username: string }>()
+  if (!target) throw new ApiError(404, 'not_found', 'User not found.')
+  if (target.id === me.id) {
+    throw new ApiError(400, 'self_block', 'You cannot block yourself.')
+  }
+  const now = nowIso()
+  await c.env.DB.batch([
+    c.env.DB.prepare(
+      `INSERT INTO user_blocks (id, blocker_id, blocked_id, is_anonymous_block, created_at)
+       VALUES (?, ?, ?, 0, ?)
+       ON CONFLICT (blocker_id, blocked_id) DO UPDATE SET is_anonymous_block = 0`,
+    ).bind(crypto.randomUUID(), me.id, target.id, now),
+    c.env.DB.prepare(
+      'DELETE FROM friendships WHERE (user_id = ? AND friend_id = ?) OR (user_id = ? AND friend_id = ?)',
+    ).bind(me.id, target.id, target.id, me.id),
+    c.env.DB.prepare(
+      'DELETE FROM friend_requests WHERE (sender_id = ? AND receiver_id = ?) OR (sender_id = ? AND receiver_id = ?)',
+    ).bind(me.id, target.id, target.id, me.id),
+    c.env.DB.prepare(
+      `UPDATE content_shares SET revoked_at = ?
+       WHERE revoked_at IS NULL
+         AND ((owner_id = ? AND recipient_id = ?) OR (owner_id = ? AND recipient_id = ?))`,
+    ).bind(now, me.id, target.id, target.id, me.id),
+  ])
+  return c.json({ message: `@${target.username} has been blocked.` })
 })
 
 usersRoutes.get('/:username', requireAuth, async (c) => {
@@ -257,6 +372,14 @@ friendsRoutes.post('/requests', requireAuth, async (c) => {
   if (!target) throw new ApiError(404, 'not_found', 'User with that username not found.')
   if (target.id === me.id) {
     throw new ApiError(400, 'self_request', 'You cannot send a friend request to yourself.')
+  }
+  const blocked = await c.env.DB.prepare(
+    'SELECT id FROM user_blocks WHERE (blocker_id = ? AND blocked_id = ?) OR (blocker_id = ? AND blocked_id = ?)',
+  )
+    .bind(me.id, target.id, target.id, me.id)
+    .first()
+  if (blocked) {
+    throw new ApiError(403, 'blocked', 'Cannot send a friend request to this user.')
   }
   if (await areFriends(c.env.DB, me.id, target.id)) {
     throw new ApiError(409, 'already_friends', `You are already friends with @${target.username}.`)

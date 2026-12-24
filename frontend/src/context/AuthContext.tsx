@@ -1,11 +1,19 @@
 import React, { createContext, useCallback, useContext, useEffect, useState } from 'react'
 import { api } from '../services/api'
-import { getStoredToken, setStoredToken } from '../services/api/client'
+import {
+  getSavedAccounts,
+  getStoredToken,
+  removeAccountSession,
+  saveAccountSession,
+  setStoredToken,
+  type SavedAccountSession,
+} from '../services/api/client'
 import type { UserMe } from '../types'
 
 interface AuthContextValue {
   user: UserMe | null
   loading: boolean
+  savedAccounts: SavedAccountSession[]
   refreshUser: () => Promise<void>
   login: (email: string, password: string) => Promise<UserMe>
   register: (payload: {
@@ -16,6 +24,8 @@ interface AuthContextValue {
     invite_token?: string
   }) => Promise<UserMe>
   logout: () => Promise<void>
+  switchAccount: (userId: string) => void
+  forgetAccount: (userId: string) => void
 }
 
 const AuthContext = createContext<AuthContextValue | null>(null)
@@ -23,6 +33,7 @@ const AuthContext = createContext<AuthContextValue | null>(null)
 export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [user, setUser] = useState<UserMe | null>(null)
   const [loading, setLoading] = useState(true)
+  const [savedAccounts, setSavedAccounts] = useState<SavedAccountSession[]>(() => getSavedAccounts())
 
   const refreshUser = useCallback(async () => {
     const token = getStoredToken()
@@ -34,7 +45,19 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     try {
       const me = await api.me()
       setUser(me)
+      setSavedAccounts(
+        saveAccountSession({
+          id: me.id,
+          username: me.username,
+          display_name: me.display_name,
+          avatar_url: me.avatar_url || null,
+          token,
+        }),
+      )
     } catch {
+      // Remove stale active token without wiping other valid saved accounts
+      const stale = getSavedAccounts().find((a) => a.token === token)
+      if (stale) setSavedAccounts(removeAccountSession(stale.id))
       setStoredToken(null)
       setUser(null)
     } finally {
@@ -50,6 +73,15 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     const res = await api.login({ email, password })
     setStoredToken(res.access_token)
     setUser(res.user)
+    setSavedAccounts(
+      saveAccountSession({
+        id: res.user.id,
+        username: res.user.username,
+        display_name: res.user.display_name,
+        avatar_url: res.user.avatar_url || null,
+        token: res.access_token,
+      }),
+    )
     return res.user
   }, [])
 
@@ -64,6 +96,15 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       const res = await api.register(payload)
       setStoredToken(res.access_token)
       setUser(res.user)
+      setSavedAccounts(
+        saveAccountSession({
+          id: res.user.id,
+          username: res.user.username,
+          display_name: res.user.display_name,
+          avatar_url: res.user.avatar_url || null,
+          token: res.access_token,
+        }),
+      )
       return res.user
     },
     [],
@@ -75,12 +116,47 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     } catch {
       // ignore network error on logout
     }
+    if (user) {
+      setSavedAccounts(removeAccountSession(user.id))
+    }
     setStoredToken(null)
     setUser(null)
+  }, [user])
+
+  const switchAccount = useCallback((userId: string) => {
+    const target = getSavedAccounts().find((a) => a.id === userId)
+    if (!target) return
+    setStoredToken(target.token)
+    // Hard navigate to clear any in-memory state (notes, stories, notifications) from previous account.
+    window.location.assign('/dashboard')
   }, [])
 
+  const forgetAccount = useCallback(
+    (userId: string) => {
+      const next = removeAccountSession(userId)
+      setSavedAccounts(next)
+      if (user?.id === userId) {
+        setStoredToken(null)
+        setUser(null)
+      }
+    },
+    [user],
+  )
+
   return (
-    <AuthContext.Provider value={{ user, loading, refreshUser, login, register, logout }}>
+    <AuthContext.Provider
+      value={{
+        user,
+        loading,
+        savedAccounts,
+        refreshUser,
+        login,
+        register,
+        logout,
+        switchAccount,
+        forgetAccount,
+      }}
+    >
       {children}
     </AuthContext.Provider>
   )

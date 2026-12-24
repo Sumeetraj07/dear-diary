@@ -4,9 +4,11 @@ import { EyeOff, Search, StickyNote, Users } from 'lucide-react'
 import { api } from '../../services/api'
 import { useDebounce } from '../../hooks/useDebounce'
 import { useToast } from '../../context/ToastContext'
-import type { OpinionItem, ReactionType } from '../../types'
+import type { OpinionItem, ReactionType, ReportReason } from '../../types'
 import { StickyNoteCard } from '../../components/StickyNotes/StickyNoteCard'
 import { StoryShareModal } from '../../components/Modals/StoryShareModal'
+import { ReportModal } from '../../components/Modals/ReportModal'
+import { ConfirmModal } from '../../components/Modals/ConfirmModal'
 import { EmptyState, ErrorState, LoadingState } from '../../components/Common/States'
 
 /**
@@ -25,6 +27,10 @@ export function OpinionFeedPage() {
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const [storyTarget, setStoryTarget] = useState<OpinionItem | null>(null)
+  const [reportTarget, setReportTarget] = useState<OpinionItem | null>(null)
+  const [reportSubmitting, setReportSubmitting] = useState(false)
+  const [blockTarget, setBlockTarget] = useState<OpinionItem | null>(null)
+  const [blocking, setBlocking] = useState(false)
 
   const load = useCallback(async () => {
     setLoading(true)
@@ -73,6 +79,49 @@ export function OpinionFeedPage() {
       void load()
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'Action failed.', 'error')
+    }
+  }
+
+  const handleReportSubmit = async (payload: {
+    reason: ReportReason
+    details: string
+    alsoBlock: boolean
+  }) => {
+    if (!reportTarget) return
+    setReportSubmitting(true)
+    try {
+      const res = await api.reportNote(reportTarget.content_type, reportTarget.id, {
+        reason: payload.reason,
+        details: payload.details || undefined,
+      })
+      if (payload.alsoBlock) {
+        await api.blockNoteAuthor(reportTarget.content_type, reportTarget.id)
+        showToast('Reported & blocked. Their posts are hidden from your feed.', 'success')
+        setReportTarget(null)
+        void load()
+      } else {
+        showToast(res.message, 'success')
+        setReportTarget(null)
+      }
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Could not submit report.', 'error')
+    } finally {
+      setReportSubmitting(false)
+    }
+  }
+
+  const handleConfirmBlock = async () => {
+    if (!blockTarget) return
+    setBlocking(true)
+    try {
+      const res = await api.blockNoteAuthor(blockTarget.content_type, blockTarget.id)
+      showToast(res.message, 'info')
+      setBlockTarget(null)
+      void load()
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Could not block author.', 'error')
+    } finally {
+      setBlocking(false)
     }
   }
 
@@ -201,6 +250,8 @@ export function OpinionFeedPage() {
               rotationClass={rotations[idx % rotations.length]}
               onReact={(i, r) => void handleReact(i, r)}
               onShareStory={(i) => setStoryTarget(i)}
+              onReport={!item.is_owner ? (i) => setReportTarget(i) : undefined}
+              onBlockAuthor={!item.is_owner ? (i) => setBlockTarget(i) : undefined}
               onUnpublish={item.is_owner ? (i) => void handleUnpublish(i) : undefined}
             />
           ))}
@@ -211,6 +262,25 @@ export function OpinionFeedPage() {
         open={Boolean(storyTarget)}
         item={storyTarget}
         onClose={() => setStoryTarget(null)}
+      />
+
+      <ReportModal
+        open={Boolean(reportTarget)}
+        item={reportTarget}
+        submitting={reportSubmitting}
+        onClose={() => setReportTarget(null)}
+        onSubmit={handleReportSubmit}
+      />
+
+      <ConfirmModal
+        open={Boolean(blockTarget)}
+        title="Block this author?"
+        description="Their public opinions and thoughts will be hidden from your feed, and any friendship or shares between you will be removed. Anonymous authors stay strictly Anonymous. You can unblock anytime from your Profile."
+        confirmLabel="Block author"
+        danger
+        loading={blocking}
+        onCancel={() => setBlockTarget(null)}
+        onConfirm={() => void handleConfirmBlock()}
       />
     </div>
   )

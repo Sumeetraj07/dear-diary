@@ -27,6 +27,7 @@ import { FriendsPage } from './pages/Friends/FriendsPage'
 import { SharedPage } from './pages/Shared/SharedPage'
 import { NotificationsPage } from './pages/Notifications/NotificationsPage'
 import { ProfilePage } from './pages/Profile/ProfilePage'
+import { PrivacyPolicyPage } from './pages/Privacy/PrivacyPolicyPage'
 
 export function App() {
   return (
@@ -46,6 +47,7 @@ export function App() {
                   <Route path="/forgot-password" element={<ForgotPasswordPage />} />
                   <Route path="/reset-password" element={<ResetPasswordPage />} />
                   <Route path="/invite/:token" element={<InvitePage />} />
+                  <Route path="/privacy" element={<PrivacyPolicyPage />} />
 
                   {/* Authenticated Personal Space */}
                   <Route

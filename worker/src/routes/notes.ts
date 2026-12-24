@@ -6,9 +6,11 @@ import {
   countActiveShares,
   getFriendIds,
   getNoteImagesMap,
+  getNoteTagsMap,
   getReactionSummaries,
   hasActiveShare,
   isoWeekLabel,
+  normalizeUsername,
   nowIso,
   parseNoteSongInput,
   readJsonBody,
@@ -18,6 +20,108 @@ import {
   validateImageFile,
   type AppContext,
 } from '../helpers'
+
+async function syncNoteTags(params: {
+  db: D1Database
+  contentType: 'opinion' | 'weekly_thought'
+  contentId: string
+  authorId: string
+  taggedUsernames: unknown
+}) {
+  const { db, contentType, contentId, authorId, taggedUsernames } = params
+  if (!Array.isArray(taggedUsernames)) return
+  const wanted = Array.from(
+    new Set(
+      taggedUsernames
+        .filter((u): u is string => typeof u === 'string')
+        .map((u) => normalizeUsername(u))
+        .filter(Boolean),
+    ),
+  ).slice(0, 10)
+
+  const friendIds = await getFriendIds(db, authorId)
+  let validTargetIds: string[] = []
+  if (wanted.length > 0 && friendIds.size > 0) {
+    const placeholders = wanted.map(() => '?').join(',')
+    const rows = await db
+      .prepare(`SELECT id FROM profiles WHERE lower(username) IN (${placeholders})`)
+      .bind(...wanted)
+      .all<{ id: string }>()
+    validTargetIds = rows.results
+      .map((r) => r.id)
+      .filter((uid) => uid !== authorId && friendIds.has(uid))
+  }
+
+  const existing = await db
+    .prepare('SELECT id, tagged_user_id FROM note_tags WHERE content_type = ? AND content_id = ?')
+    .bind(contentType, contentId)
+    .all<{ id: string; tagged_user_id: string }>()
+  const existingSet = new Set(existing.results.map((r) => r.tagged_user_id))
+  const validSet = new Set(validTargetIds)
+
+  const stmts: D1PreparedStatement[] = []
+  for (const r of existing.results) {
+    if (!validSet.has(r.tagged_user_id)) {
+      stmts.push(db.prepare('DELETE FROM note_tags WHERE id = ?').bind(r.id))
+    }
+  }
+  const now = nowIso()
+  for (const uid of validTargetIds) {
+    if (!existingSet.has(uid)) {
+      stmts.push(
+        db
+          .prepare(
+            'INSERT OR IGNORE INTO note_tags (id, content_type, content_id, tagged_user_id, created_at) VALUES (?, ?, ?, ?, ?)',
+          )
+          .bind(crypto.randomUUID(), contentType, contentId, uid, now),
+      )
+    }
+  }
+  if (stmts.length > 0) await db.batch(stmts)
+}
+
+async function notifyTaggedFriends(params: {
+  db: D1Database
+  contentType: 'opinion' | 'weekly_thought'
+  contentId: string
+  authorId: string
+  authorUsername: string
+  completelyAnonymous: boolean
+  noteTitle: string
+}) {
+  const { db, contentType, contentId, authorId, authorUsername, completelyAnonymous, noteTitle } =
+    params
+  const unnotified = await db
+    .prepare(
+      'SELECT id, tagged_user_id FROM note_tags WHERE content_type = ? AND content_id = ? AND notified_at IS NULL',
+    )
+    .bind(contentType, contentId)
+    .all<{ id: string; tagged_user_id: string }>()
+  if (unnotified.results.length === 0) return
+
+  const notifType = contentType === 'opinion' ? 'opinion_tagged' : 'weekly_thought_tagged'
+  const kindLabel = contentType === 'opinion' ? 'an opinion' : 'a weekly thought'
+  const title = completelyAnonymous
+    ? `Someone tagged you in ${kindLabel}`
+    : `@${authorUsername} tagged you in ${kindLabel}`
+  const msg = noteTitle.slice(0, 120)
+  const senderId = completelyAnonymous ? null : authorId
+  const now = nowIso()
+
+  const stmts: D1PreparedStatement[] = []
+  for (const r of unnotified.results) {
+    stmts.push(
+      db
+        .prepare(
+          `INSERT INTO notifications (id, recipient_id, sender_id, notification_type, title, message, related_content_type, related_content_id, is_read, created_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, ?)`,
+        )
+        .bind(crypto.randomUUID(), r.tagged_user_id, senderId, notifType, title, msg, contentType, contentId, now),
+      db.prepare('UPDATE note_tags SET notified_at = ? WHERE id = ?').bind(now, r.id),
+    )
+  }
+  await db.batch(stmts)
+}
 
 interface NoteJoinedRow {
   id: string
@@ -34,6 +138,7 @@ interface NoteJoinedRow {
   song_youtube_id?: string | null
   song_start_sec?: number | null
   song_end_sec?: number | null
+  hide_from_friends?: number | null
   status: string
   visibility: string
   published_at: string | null
@@ -77,9 +182,10 @@ function buildNotesRouter(config: {
     ])
 
     const ids = rows.results.map((r) => r.id)
-    const [rxMap, imgMap] = await Promise.all([
+    const [rxMap, imgMap, tagMap] = await Promise.all([
       getReactionSummaries(c.env.DB, contentType, ids, me.id),
       getNoteImagesMap(c.env, contentType, ids, me.id),
+      getNoteTagsMap(c.env.DB, contentType, ids),
     ])
     const items = await Promise.all(
       rows.results.map(async (row) =>
@@ -93,6 +199,7 @@ function buildNotesRouter(config: {
           shareCount: await countActiveShares(c.env.DB, contentType, row.id),
           reactions: rxMap.get(row.id),
           images: imgMap.get(row.id) || [],
+          tags: tagMap.get(row.id) || [],
         }),
       ),
     )
@@ -107,8 +214,11 @@ function buildNotesRouter(config: {
     const offset = Math.max(Number(c.req.query('offset') || '0'), 0)
 
     const friendIds = await getFriendIds(c.env.DB, me.id)
-    const whereParts = ["n.status = 'published'"]
-    const args: unknown[] = []
+    const whereParts = [
+      "n.status = 'published'",
+      'NOT EXISTS (SELECT 1 FROM user_blocks b WHERE (b.blocker_id = ? AND b.blocked_id = n.author_id) OR (b.blocker_id = n.author_id AND b.blocked_id = ?))',
+    ]
+    const args: unknown[] = [me.id, me.id]
 
     if (scope === 'mine') {
       whereParts.push('n.author_id = ?')
@@ -116,7 +226,7 @@ function buildNotesRouter(config: {
     } else if (scope === 'friends') {
       if (friendIds.size === 0) return c.json({ items: [], total: 0, limit, offset })
       const fList = Array.from(friendIds)
-      whereParts.push(`n.author_id IN (${fList.map(() => '?').join(',')})`)
+      whereParts.push(`n.author_id IN (${fList.map(() => '?').join(',')}) AND n.hide_from_friends = 0`)
       args.push(...fList)
     }
 
@@ -168,13 +278,12 @@ function buildNotesRouter(config: {
     })
 
     const pageRows = ranked.slice(offset, offset + limit)
-    const pageImgMap = await getNoteImagesMap(
-      c.env,
-      contentType,
-      pageRows.map((r) => r.id),
-      me.id,
-    )
-    const items = await Promise.all(
+    const pageIds = pageRows.map((r) => r.id)
+    const [pageImgMap, pageTagMap] = await Promise.all([
+      getNoteImagesMap(c.env, contentType, pageIds, me.id),
+      getNoteTagsMap(c.env.DB, contentType, pageIds),
+    ])
+    const rawSerialized = await Promise.all(
       pageRows.map(async (row) =>
         serializeNote({
           env: c.env,
@@ -192,10 +301,19 @@ function buildNotesRouter(config: {
             row.author_id === me.id ? await countActiveShares(c.env.DB, contentType, row.id) : 0,
           reactions: rxMap.get(row.id),
           images: pageImgMap.get(row.id) || [],
+          tags: pageTagMap.get(row.id) || [],
         }),
       ),
     )
-    return c.json({ items, total: Number(totalRow?.cnt || 0), limit, offset })
+    // Anti-oracle filter: ensure search query never matches masked @username tags.
+    const items = q
+      ? rawSerialized.filter(
+          (item) =>
+            String(item.title || '').toLowerCase().includes(q) ||
+            String(item.content || '').toLowerCase().includes(q),
+        )
+      : rawSerialized
+    return c.json({ items, total: q ? items.length : Number(totalRow?.cnt || 0), limit, offset })
   })
 
   router.get('/:id', requireAuth, async (c) => {
@@ -214,10 +332,11 @@ function buildNotesRouter(config: {
     if (!isOwner && row.status !== 'published' && !direct) {
       throw new ApiError(404, 'not_found', `${label} not found.`)
     }
-    const [friendIds, rxMap, imgMap] = await Promise.all([
+    const [friendIds, rxMap, imgMap, tagMap] = await Promise.all([
       getFriendIds(c.env.DB, me.id),
       getReactionSummaries(c.env.DB, contentType, [row.id], me.id),
       getNoteImagesMap(c.env, contentType, [row.id], me.id),
+      getNoteTagsMap(c.env.DB, contentType, [row.id]),
     ])
     return c.json(
       await serializeNote({
@@ -236,6 +355,7 @@ function buildNotesRouter(config: {
         shareCount: isOwner ? await countActiveShares(c.env.DB, contentType, row.id) : 0,
         reactions: rxMap.get(row.id),
         images: imgMap.get(row.id) || [],
+        tags: tagMap.get(row.id) || [],
       }),
     )
   })
@@ -248,6 +368,8 @@ function buildNotesRouter(config: {
       note_color?: string
       week_label?: string
       song?: unknown
+      completely_anonymous?: boolean
+      tagged_usernames?: unknown
     }>(c)
     const title = typeof body.title === 'string' ? body.title.trim() : ''
     const content = typeof body.content === 'string' ? body.content.trim() : ''
@@ -260,6 +382,7 @@ function buildNotesRouter(config: {
     const rawColor = typeof body.note_color === 'string' ? body.note_color.toUpperCase() : defaultColor
     const color = ALLOWED_NOTE_COLORS.has(rawColor) ? rawColor : defaultColor
     const song = parseNoteSongInput(body.song)
+    const hideFromFriends = body.completely_anonymous ? 1 : 0
 
     const id = crypto.randomUUID()
     const now = nowIso()
@@ -270,8 +393,8 @@ function buildNotesRouter(config: {
           ? body.week_label.trim().slice(0, 40)
           : isoWeekLabel()
       await c.env.DB.prepare(
-        `INSERT INTO weekly_thoughts (id, author_id, title, content, note_color, week_label, song_title, song_artist, song_cover_url, song_preview_url, song_link_url, song_youtube_id, song_start_sec, song_end_sec, status, visibility, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'draft', 'private', ?, ?)`,
+        `INSERT INTO weekly_thoughts (id, author_id, title, content, note_color, week_label, song_title, song_artist, song_cover_url, song_preview_url, song_link_url, song_youtube_id, song_start_sec, song_end_sec, hide_from_friends, status, visibility, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'draft', 'private', ?, ?)`,
       )
         .bind(
           id,
@@ -288,14 +411,15 @@ function buildNotesRouter(config: {
           song?.youtube_id ?? null,
           song?.start_sec ?? null,
           song?.end_sec ?? null,
+          hideFromFriends,
           now,
           now,
         )
         .run()
     } else {
       await c.env.DB.prepare(
-        `INSERT INTO opinions (id, author_id, title, content, note_color, song_title, song_artist, song_cover_url, song_preview_url, song_link_url, song_youtube_id, song_start_sec, song_end_sec, status, visibility, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'draft', 'private', ?, ?)`,
+        `INSERT INTO opinions (id, author_id, title, content, note_color, song_title, song_artist, song_cover_url, song_preview_url, song_link_url, song_youtube_id, song_start_sec, song_end_sec, hide_from_friends, status, visibility, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'draft', 'private', ?, ?)`,
       )
         .bind(
           id,
@@ -311,24 +435,35 @@ function buildNotesRouter(config: {
           song?.youtube_id ?? null,
           song?.start_sec ?? null,
           song?.end_sec ?? null,
+          hideFromFriends,
           now,
           now,
         )
         .run()
     }
 
-    const row = (await c.env.DB.prepare(`SELECT * FROM ${table} WHERE id = ?`)
-      .bind(id)
-      .first<NoteJoinedRow>())!
+    await syncNoteTags({
+      db: c.env.DB,
+      contentType,
+      contentId: id,
+      authorId: me.id,
+      taggedUsernames: body.tagged_usernames,
+    })
+
+    const [row, tagMap] = await Promise.all([
+      c.env.DB.prepare(`SELECT * FROM ${table} WHERE id = ?`).bind(id).first<NoteJoinedRow>(),
+      getNoteTagsMap(c.env.DB, contentType, [id]),
+    ])
     return c.json(
       await serializeNote({
         env: c.env,
-        item: row,
+        item: row!,
         contentType,
         author: me,
         viewerId: me.id,
         friendIds: new Set(),
         shareCount: 0,
+        tags: tagMap.get(id) || [],
       }),
       201,
     )
@@ -348,6 +483,8 @@ function buildNotesRouter(config: {
       note_color?: string
       week_label?: string
       song?: unknown
+      completely_anonymous?: boolean
+      tagged_usernames?: unknown
     }>(c)
     const title = body.title !== undefined ? String(body.title).trim() : row.title
     const content = body.content !== undefined ? String(body.content).trim() : row.content
@@ -365,6 +502,12 @@ function buildNotesRouter(config: {
     const songYoutubeId = hasSongUpdate ? (song?.youtube_id ?? null) : (row.song_youtube_id ?? null)
     const songStart = hasSongUpdate ? (song?.start_sec ?? null) : (row.song_start_sec ?? null)
     const songEnd = hasSongUpdate ? (song?.end_sec ?? null) : (row.song_end_sec ?? null)
+    const hideFromFriends =
+      body.completely_anonymous !== undefined
+        ? body.completely_anonymous
+          ? 1
+          : 0
+        : (row.hide_from_friends ?? 0)
     const now = nowIso()
 
     if (hasWeek) {
@@ -373,24 +516,46 @@ function buildNotesRouter(config: {
           ? String(body.week_label || '').trim().slice(0, 40) || null
           : row.week_label ?? null
       await c.env.DB.prepare(
-        `UPDATE weekly_thoughts SET title = ?, content = ?, note_color = ?, week_label = ?, song_title = ?, song_artist = ?, song_cover_url = ?, song_preview_url = ?, song_link_url = ?, song_youtube_id = ?, song_start_sec = ?, song_end_sec = ?, updated_at = ? WHERE id = ?`,
+        `UPDATE weekly_thoughts SET title = ?, content = ?, note_color = ?, week_label = ?, song_title = ?, song_artist = ?, song_cover_url = ?, song_preview_url = ?, song_link_url = ?, song_youtube_id = ?, song_start_sec = ?, song_end_sec = ?, hide_from_friends = ?, updated_at = ? WHERE id = ?`,
       )
-        .bind(title, content, color, weekLabel, songTitle, songArtist, songCover, songPreview, songLink, songYoutubeId, songStart, songEnd, now, id)
+        .bind(title, content, color, weekLabel, songTitle, songArtist, songCover, songPreview, songLink, songYoutubeId, songStart, songEnd, hideFromFriends, now, id)
         .run()
     } else {
       await c.env.DB.prepare(
-        `UPDATE opinions SET title = ?, content = ?, note_color = ?, song_title = ?, song_artist = ?, song_cover_url = ?, song_preview_url = ?, song_link_url = ?, song_youtube_id = ?, song_start_sec = ?, song_end_sec = ?, updated_at = ? WHERE id = ?`,
+        `UPDATE opinions SET title = ?, content = ?, note_color = ?, song_title = ?, song_artist = ?, song_cover_url = ?, song_preview_url = ?, song_link_url = ?, song_youtube_id = ?, song_start_sec = ?, song_end_sec = ?, hide_from_friends = ?, updated_at = ? WHERE id = ?`,
       )
-        .bind(title, content, color, songTitle, songArtist, songCover, songPreview, songLink, songYoutubeId, songStart, songEnd, now, id)
+        .bind(title, content, color, songTitle, songArtist, songCover, songPreview, songLink, songYoutubeId, songStart, songEnd, hideFromFriends, now, id)
         .run()
+    }
+
+    if ('tagged_usernames' in body) {
+      await syncNoteTags({
+        db: c.env.DB,
+        contentType,
+        contentId: id,
+        authorId: me.id,
+        taggedUsernames: body.tagged_usernames,
+      })
     }
 
     const updated = (await c.env.DB.prepare(`SELECT * FROM ${table} WHERE id = ?`)
       .bind(id)
       .first<NoteJoinedRow>())!
-    const [rxMap, imgMap] = await Promise.all([
+    if (updated.status === 'published') {
+      await notifyTaggedFriends({
+        db: c.env.DB,
+        contentType,
+        contentId: id,
+        authorId: me.id,
+        authorUsername: me.username,
+        completelyAnonymous: Boolean(updated.hide_from_friends),
+        noteTitle: updated.title,
+      })
+    }
+    const [rxMap, imgMap, tagMap] = await Promise.all([
       getReactionSummaries(c.env.DB, contentType, [id], me.id),
       getNoteImagesMap(c.env, contentType, [id], me.id),
+      getNoteTagsMap(c.env.DB, contentType, [id]),
     ])
     return c.json(
       await serializeNote({
@@ -403,6 +568,7 @@ function buildNotesRouter(config: {
         shareCount: await countActiveShares(c.env.DB, contentType, id),
         reactions: rxMap.get(id),
         images: imgMap.get(id) || [],
+        tags: tagMap.get(id) || [],
       }),
     )
   })
@@ -424,9 +590,19 @@ function buildNotesRouter(config: {
     const updated = (await c.env.DB.prepare(`SELECT * FROM ${table} WHERE id = ?`)
       .bind(id)
       .first<NoteJoinedRow>())!
-    const [rxMap, imgMap] = await Promise.all([
+    await notifyTaggedFriends({
+      db: c.env.DB,
+      contentType,
+      contentId: id,
+      authorId: me.id,
+      authorUsername: me.username,
+      completelyAnonymous: Boolean(updated.hide_from_friends),
+      noteTitle: updated.title,
+    })
+    const [rxMap, imgMap, tagMap] = await Promise.all([
       getReactionSummaries(c.env.DB, contentType, [id], me.id),
       getNoteImagesMap(c.env, contentType, [id], me.id),
+      getNoteTagsMap(c.env.DB, contentType, [id]),
     ])
     return c.json(
       await serializeNote({
@@ -439,6 +615,7 @@ function buildNotesRouter(config: {
         shareCount: await countActiveShares(c.env.DB, contentType, id),
         reactions: rxMap.get(id),
         images: imgMap.get(id) || [],
+        tags: tagMap.get(id) || [],
       }),
     )
   })
@@ -461,9 +638,10 @@ function buildNotesRouter(config: {
     const updated = (await c.env.DB.prepare(`SELECT * FROM ${table} WHERE id = ?`)
       .bind(id)
       .first<NoteJoinedRow>())!
-    const [rxMap, imgMap] = await Promise.all([
+    const [rxMap, imgMap, tagMap] = await Promise.all([
       getReactionSummaries(c.env.DB, contentType, [id], me.id),
       getNoteImagesMap(c.env, contentType, [id], me.id),
+      getNoteTagsMap(c.env.DB, contentType, [id]),
     ])
     return c.json(
       await serializeNote({
@@ -476,6 +654,7 @@ function buildNotesRouter(config: {
         shareCount,
         reactions: rxMap.get(id),
         images: imgMap.get(id) || [],
+        tags: tagMap.get(id) || [],
       }),
     )
   })
@@ -496,6 +675,10 @@ function buildNotesRouter(config: {
 
     await c.env.DB.batch([
       c.env.DB.prepare('DELETE FROM note_images WHERE note_type = ? AND note_id = ?').bind(
+        contentType,
+        id,
+      ),
+      c.env.DB.prepare('DELETE FROM note_tags WHERE content_type = ? AND content_id = ?').bind(
         contentType,
         id,
       ),
@@ -682,6 +865,107 @@ function buildNotesRouter(config: {
     }
     const rxMap = await getReactionSummaries(c.env.DB, contentType, [id], me.id)
     return c.json(rxMap.get(id))
+  })
+
+  const REPORT_REASONS = new Set([
+    'harassment',
+    'hate_speech',
+    'spam',
+    'explicit',
+    'self_harm',
+    'other',
+  ])
+
+  router.post('/:id/report', requireAuth, async (c) => {
+    const me = c.get('user')
+    const id = c.req.param('id') ?? ''
+    const row = await c.env.DB.prepare(`SELECT id, author_id, status FROM ${table} WHERE id = ?`)
+      .bind(id)
+      .first<{ id: string; author_id: string; status: string }>()
+    if (!row) throw new ApiError(404, 'not_found', `${label} not found.`)
+    if (row.author_id === me.id) {
+      throw new ApiError(400, 'self_report', 'You cannot report your own note.')
+    }
+    const canView =
+      row.status === 'published' || (await hasActiveShare(c.env.DB, contentType, id, me.id))
+    if (!canView) throw new ApiError(404, 'not_found', `${label} not found.`)
+
+    const body = await readJsonBody<{ reason?: string; details?: string }>(c)
+    const reason = typeof body.reason === 'string' ? body.reason.trim().toLowerCase() : ''
+    if (!REPORT_REASONS.has(reason)) {
+      throw new ApiError(422, 'invalid_reason', 'Please select a valid report reason.')
+    }
+    const details = typeof body.details === 'string' ? body.details.trim().slice(0, 500) : ''
+
+    const existing = await c.env.DB.prepare(
+      'SELECT id FROM content_reports WHERE reporter_id = ? AND content_type = ? AND content_id = ?',
+    )
+      .bind(me.id, contentType, id)
+      .first<{ id: string }>()
+    if (existing) {
+      return c.json({ message: 'You have already reported this note. Our team will review it.' })
+    }
+
+    await c.env.DB.prepare(
+      `INSERT INTO content_reports (id, reporter_id, content_type, content_id, reason, details, status, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, 'open', ?)`,
+    )
+      .bind(crypto.randomUUID(), me.id, contentType, id, reason, details, nowIso())
+      .run()
+
+    return c.json(
+      { message: 'Report submitted. Thank you for helping keep Dear Diary safe.' },
+      201,
+    )
+  })
+
+  // Blocks the author strictly server-side WITHOUT exposing author_id or username on anonymous posts.
+  router.post('/:id/block-author', requireAuth, async (c) => {
+    const me = c.get('user')
+    const id = c.req.param('id') ?? ''
+    const row = await c.env.DB.prepare(
+      `SELECT id, author_id, status, hide_from_friends FROM ${table} WHERE id = ?`,
+    )
+      .bind(id)
+      .first<{ id: string; author_id: string; status: string; hide_from_friends?: number | null }>()
+    if (!row) throw new ApiError(404, 'not_found', `${label} not found.`)
+    if (row.author_id === me.id) {
+      throw new ApiError(400, 'self_block', 'You cannot block yourself.')
+    }
+    const sharedDirectly = await hasActiveShare(c.env.DB, contentType, id, me.id)
+    if (row.status !== 'published' && !sharedDirectly) {
+      throw new ApiError(404, 'not_found', `${label} not found.`)
+    }
+
+    const friendIds = await getFriendIds(c.env.DB, me.id)
+    const isAnonBlock =
+      Boolean(row.hide_from_friends) || (!friendIds.has(row.author_id) && row.status === 'published')
+        ? 1
+        : 0
+    const now = nowIso()
+
+    await c.env.DB.batch([
+      c.env.DB.prepare(
+        `INSERT INTO user_blocks (id, blocker_id, blocked_id, is_anonymous_block, created_at)
+         VALUES (?, ?, ?, ?, ?)
+         ON CONFLICT (blocker_id, blocked_id) DO NOTHING`,
+      ).bind(crypto.randomUUID(), me.id, row.author_id, isAnonBlock, now),
+      c.env.DB.prepare(
+        'DELETE FROM friendships WHERE (user_id = ? AND friend_id = ?) OR (user_id = ? AND friend_id = ?)',
+      ).bind(me.id, row.author_id, row.author_id, me.id),
+      c.env.DB.prepare(
+        'DELETE FROM friend_requests WHERE (sender_id = ? AND receiver_id = ?) OR (sender_id = ? AND receiver_id = ?)',
+      ).bind(me.id, row.author_id, row.author_id, me.id),
+      c.env.DB.prepare(
+        `UPDATE content_shares SET revoked_at = ?
+         WHERE revoked_at IS NULL
+           AND ((owner_id = ? AND recipient_id = ?) OR (owner_id = ? AND recipient_id = ?))`,
+      ).bind(now, me.id, row.author_id, row.author_id, me.id),
+    ])
+
+    return c.json({
+      message: 'Author blocked. Their posts are now hidden from your feed.',
+    })
   })
 
   return router

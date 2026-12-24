@@ -2,6 +2,16 @@ export type ContentStatus = 'draft' | 'published'
 export type ContentVisibility = 'private' | 'shared' | 'public'
 export type ShareContentType = 'story' | 'page' | 'opinion' | 'weekly_thought'
 export type ReactionType = 'resonate' | 'insightful' | 'heart'
+export type ReportReason = 'harassment' | 'hate_speech' | 'spam' | 'explicit' | 'self_harm' | 'other'
+
+export interface BlockedUserItem {
+  id: string
+  is_anonymous: boolean
+  username: string | null
+  display_name: string
+  avatar_url?: string | null
+  created_at: string
+}
 
 export interface UserMe {
   id: string
@@ -22,6 +32,8 @@ export interface PublicProfile {
   bio: string
   relationship: 'self' | 'friend' | 'pending_sent' | 'pending_received' | 'none'
   pending_request_id?: string | null
+  is_blocked?: boolean
+  block_id?: string | null
 }
 
 export interface AuthResponse {
@@ -62,6 +74,13 @@ export interface NoteSong {
   end_sec?: number | null
 }
 
+export interface NoteTagItem {
+  username: string | null
+  display_name: string
+  avatar_url?: string | null
+  is_anonymous: boolean
+}
+
 export interface OpinionItem {
   id: string
   content_type: 'opinion' | 'weekly_thought'
@@ -81,9 +100,11 @@ export interface OpinionItem {
   author_display_name?: string | null
   author_avatar_url?: string | null
   share_count?: number
+  completely_anonymous?: boolean
   reactions: ReactionSummary
   images?: NoteImageItem[]
   song?: NoteSong | null
+  tagged_users?: NoteTagItem[]
 }
 
 export interface ChapterItem {
@@ -196,6 +217,8 @@ export interface NotificationItem {
     | 'opinion_shared'
     | 'weekly_thought_shared'
     | 'invite_accepted'
+    | 'opinion_tagged'
+    | 'weekly_thought_tagged'
   title: string
   message: string
   sender_username?: string | null

@@ -428,7 +428,7 @@ async function renderStoryCanvas(
   ctx.stroke()
 
   const authorLabel =
-    item.author_status === 'anonymous'
+    item.author_status === 'anonymous' || item.completely_anonymous
       ? 'Anonymous'
       : item.author_status === 'friend'
         ? `${item.author_display} · Friend`
@@ -562,7 +562,10 @@ export function StoryShareModal({ open, item, onClose }: StoryShareModalProps) {
   }
 
   const handleCopyText = async () => {
-    const authorLabel = item.author_status === 'anonymous' ? 'Anonymous' : item.author_display
+    const authorLabel =
+      item.author_status === 'anonymous' || item.completely_anonymous
+        ? 'Anonymous'
+        : item.author_display
     const text = `"${item.title}"\n${item.content}\n— ${authorLabel} on Dear Diary\n${window.location.origin}/opinions/feed`
     await navigator.clipboard.writeText(text)
     setCopied(true)
@@ -680,7 +683,7 @@ export function StoryShareModal({ open, item, onClose }: StoryShareModalProps) {
                 {activeFormat.w} × {activeFormat.h} PNG
               </strong>
               .
-              {item.author_status === 'anonymous'
+              {item.author_status === 'anonymous' || item.completely_anonymous
                 ? ' Author stays strictly Anonymous.'
                 : ` Shows ${item.author_display} as visible to you.`}
             </div>

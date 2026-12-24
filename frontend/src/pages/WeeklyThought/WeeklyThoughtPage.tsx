@@ -59,6 +59,8 @@ export function WeeklyThoughtPage() {
     publishNow: boolean
     newFiles: File[]
     song: NoteSong | null
+    completely_anonymous: boolean
+    tagged_usernames: string[]
   }) => {
     setSaving(true)
     try {
@@ -69,6 +71,8 @@ export function WeeklyThoughtPage() {
           note_color: data.note_color,
           week_label: data.week_label,
           song: data.song,
+          completely_anonymous: data.completely_anonymous,
+          tagged_usernames: data.tagged_usernames,
         })
         if (data.publishNow && updated.status !== 'published') {
           updated = await api.publishWeeklyThought(updated.id)
@@ -84,6 +88,8 @@ export function WeeklyThoughtPage() {
           note_color: data.note_color,
           week_label: data.week_label,
           song: data.song,
+          completely_anonymous: data.completely_anonymous,
+          tagged_usernames: data.tagged_usernames,
         })
         if (data.newFiles.length > 0) {
           await uploadNoteImages('weekly_thought', created.id, data.newFiles)

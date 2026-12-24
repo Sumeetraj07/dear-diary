@@ -6,6 +6,7 @@ import {
   signJwt,
   verifyPassword,
 } from '../crypto'
+import { deleteMediaBlobs } from '../media_store'
 import {
   ApiError,
   getJwtSecret,
@@ -309,4 +310,113 @@ authRoutes.patch('/me', requireAuth, async (c) => {
     .bind(user.id)
     .first<ProfileRow>())!
   return c.json(await serializeMe(c.env, updated))
+})
+
+authRoutes.delete('/me', requireAuth, async (c) => {
+  const user = c.get('user')
+  const body = await readJsonBody<{ password?: string }>(c)
+  const password = typeof body.password === 'string' ? body.password : ''
+  if (!password) {
+    throw new ApiError(400, 'password_required', 'Please enter your password to delete your account.')
+  }
+
+  const cred = await c.env.DB.prepare(
+    'SELECT password_hash FROM local_credentials WHERE profile_id = ?',
+  )
+    .bind(user.id)
+    .first<{ password_hash: string }>()
+  if (!cred || !(await verifyPassword(password, cred.password_hash))) {
+    throw new ApiError(401, 'invalid_password', 'Incorrect password. Account was not deleted.')
+  }
+
+  const db = c.env.DB
+  const [storyCovers, pageImgs, noteImgs, userOpinions, userThoughts, userStories, userPages] =
+    await Promise.all([
+      db
+        .prepare('SELECT cover_image AS path FROM stories WHERE author_id = ? AND cover_image IS NOT NULL')
+        .bind(user.id)
+        .all<{ path: string }>(),
+      db
+        .prepare(
+          'SELECT i.storage_path AS path FROM page_images i JOIN memory_pages p ON p.id = i.page_id WHERE p.author_id = ?',
+        )
+        .bind(user.id)
+        .all<{ path: string }>(),
+      db
+        .prepare(
+          `SELECT storage_path AS path FROM note_images
+           WHERE (note_type = 'opinion' AND note_id IN (SELECT id FROM opinions WHERE author_id = ?))
+              OR (note_type = 'weekly_thought' AND note_id IN (SELECT id FROM weekly_thoughts WHERE author_id = ?))`,
+        )
+        .bind(user.id, user.id)
+        .all<{ path: string }>(),
+      db.prepare('SELECT id FROM opinions WHERE author_id = ?').bind(user.id).all<{ id: string }>(),
+      db.prepare('SELECT id FROM weekly_thoughts WHERE author_id = ?').bind(user.id).all<{ id: string }>(),
+      db.prepare('SELECT id FROM stories WHERE author_id = ?').bind(user.id).all<{ id: string }>(),
+      db.prepare('SELECT id FROM memory_pages WHERE author_id = ?').bind(user.id).all<{ id: string }>(),
+    ])
+
+  const blobPaths = [
+    ...(user.avatar_path ? [user.avatar_path] : []),
+    ...storyCovers.results.map((r) => r.path),
+    ...pageImgs.results.map((r) => r.path),
+    ...noteImgs.results.map((r) => r.path),
+  ].filter(Boolean)
+
+  const cleanupStmts: D1PreparedStatement[] = [
+    db
+      .prepare(
+        `DELETE FROM note_images
+         WHERE (note_type = 'opinion' AND note_id IN (SELECT id FROM opinions WHERE author_id = ?))
+            OR (note_type = 'weekly_thought' AND note_id IN (SELECT id FROM weekly_thoughts WHERE author_id = ?))`,
+      )
+      .bind(user.id, user.id),
+    db
+      .prepare(
+        `DELETE FROM content_reactions
+         WHERE (content_type = 'opinion' AND content_id IN (SELECT id FROM opinions WHERE author_id = ?))
+            OR (content_type = 'weekly_thought' AND content_id IN (SELECT id FROM weekly_thoughts WHERE author_id = ?))`,
+      )
+      .bind(user.id, user.id),
+    db
+      .prepare(
+        `DELETE FROM content_reports
+         WHERE (content_type = 'opinion' AND content_id IN (SELECT id FROM opinions WHERE author_id = ?))
+            OR (content_type = 'weekly_thought' AND content_id IN (SELECT id FROM weekly_thoughts WHERE author_id = ?))`,
+      )
+      .bind(user.id, user.id),
+    db
+      .prepare(
+        `DELETE FROM note_tags
+         WHERE (content_type = 'opinion' AND content_id IN (SELECT id FROM opinions WHERE author_id = ?))
+            OR (content_type = 'weekly_thought' AND content_id IN (SELECT id FROM weekly_thoughts WHERE author_id = ?))`,
+      )
+      .bind(user.id, user.id),
+  ]
+
+  // Remove orphaned content_shares/notifications referencing deleted content (profile deletion cascades owned rows).
+  const typedRefs: Array<[string, string[]]> = [
+    ['opinion', userOpinions.results.map((r) => r.id)],
+    ['weekly_thought', userThoughts.results.map((r) => r.id)],
+    ['story', userStories.results.map((r) => r.id)],
+    ['page', userPages.results.map((r) => r.id)],
+  ]
+  for (const [ctype, ids] of typedRefs) {
+    if (ids.length === 0) continue
+    const placeholders = ids.map(() => '?').join(',')
+    cleanupStmts.push(
+      db
+        .prepare(`DELETE FROM notifications WHERE related_content_type = ? AND related_content_id IN (${placeholders})`)
+        .bind(ctype, ...ids),
+    )
+  }
+
+  cleanupStmts.push(db.prepare('DELETE FROM profiles WHERE id = ?').bind(user.id))
+  await db.batch(cleanupStmts)
+
+  if (blobPaths.length > 0) {
+    c.executionCtx.waitUntil(deleteMediaBlobs(db, blobPaths))
+  }
+
+  return c.json({ message: 'Your account and associated data have been permanently deleted.' })
 })

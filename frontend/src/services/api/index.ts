@@ -1,6 +1,7 @@
 import { apiRequest } from './client'
 import type {
   AuthResponse,
+  BlockedUserItem,
   ChapterItem,
   DashboardSummary,
   FriendItem,
@@ -13,6 +14,7 @@ import type {
   PublicProfile,
   ReactionSummary,
   ReactionType,
+  ReportReason,
   ShareContentType,
   ShareRecord,
   StoryItem,
@@ -54,6 +56,34 @@ export const api = {
   searchUsers: (q: string, excludeSelf = true) =>
     apiRequest<PublicProfile[]>(`/users/search?q=${encodeURIComponent(q)}&exclude_self=${excludeSelf}`),
   getUserProfile: (username: string) => apiRequest<PublicProfile>(`/users/${encodeURIComponent(username)}`),
+  deleteAccount: (password: string) =>
+    apiRequest<{ message: string }>('/auth/me', {
+      method: 'DELETE',
+      body: JSON.stringify({ password }),
+    }),
+  listBlockedUsers: () => apiRequest<{ items: BlockedUserItem[] }>('/users/blocks'),
+  blockUser: (username: string) =>
+    apiRequest<{ message: string }>(`/users/${encodeURIComponent(username)}/block`, {
+      method: 'POST',
+    }),
+  unblockById: (blockId: string) =>
+    apiRequest<{ message: string }>(`/users/blocks/${encodeURIComponent(blockId)}`, {
+      method: 'DELETE',
+    }),
+  reportNote: (
+    contentType: 'opinion' | 'weekly_thought',
+    noteId: string,
+    payload: { reason: ReportReason; details?: string },
+  ) =>
+    apiRequest<{ message: string }>(
+      `${contentType === 'opinion' ? '/opinions' : '/weekly-thoughts'}/${noteId}/report`,
+      { method: 'POST', body: JSON.stringify(payload) },
+    ),
+  blockNoteAuthor: (contentType: 'opinion' | 'weekly_thought', noteId: string) =>
+    apiRequest<{ message: string }>(
+      `${contentType === 'opinion' ? '/opinions' : '/weekly-thoughts'}/${noteId}/block-author`,
+      { method: 'POST' },
+    ),
 
   // Friends & Invites
   listFriends: () => apiRequest<FriendItem[]>('/friends'),
@@ -98,10 +128,25 @@ export const api = {
     return apiRequest<Paginated<OpinionItem>>(`/opinions/feed?${sp.toString()}`)
   },
   getOpinion: (id: string) => apiRequest<OpinionItem>(`/opinions/${id}`),
-  createOpinion: (payload: { title: string; content: string; note_color: string; song?: NoteSong | null }) =>
-    apiRequest<OpinionItem>('/opinions', { method: 'POST', body: JSON.stringify(payload) }),
-  updateOpinion: (id: string, payload: { title?: string; content?: string; note_color?: string; song?: NoteSong | null }) =>
-    apiRequest<OpinionItem>(`/opinions/${id}`, { method: 'PATCH', body: JSON.stringify(payload) }),
+  createOpinion: (payload: {
+    title: string
+    content: string
+    note_color: string
+    song?: NoteSong | null
+    completely_anonymous?: boolean
+    tagged_usernames?: string[]
+  }) => apiRequest<OpinionItem>('/opinions', { method: 'POST', body: JSON.stringify(payload) }),
+  updateOpinion: (
+    id: string,
+    payload: {
+      title?: string
+      content?: string
+      note_color?: string
+      song?: NoteSong | null
+      completely_anonymous?: boolean
+      tagged_usernames?: string[]
+    },
+  ) => apiRequest<OpinionItem>(`/opinions/${id}`, { method: 'PATCH', body: JSON.stringify(payload) }),
   publishOpinion: (id: string) => apiRequest<OpinionItem>(`/opinions/${id}/publish`, { method: 'POST' }),
   unpublishOpinion: (id: string) => apiRequest<OpinionItem>(`/opinions/${id}/unpublish`, { method: 'POST' }),
   deleteOpinion: (id: string) => apiRequest<{ message: string }>(`/opinions/${id}`, { method: 'DELETE' }),
@@ -128,11 +173,26 @@ export const api = {
     return apiRequest<Paginated<OpinionItem>>(`/weekly-thoughts/feed?${sp.toString()}`)
   },
   getWeeklyThought: (id: string) => apiRequest<OpinionItem>(`/weekly-thoughts/${id}`),
-  createWeeklyThought: (payload: { title: string; content: string; note_color: string; week_label?: string; song?: NoteSong | null }) =>
-    apiRequest<OpinionItem>('/weekly-thoughts', { method: 'POST', body: JSON.stringify(payload) }),
+  createWeeklyThought: (payload: {
+    title: string
+    content: string
+    note_color: string
+    week_label?: string
+    song?: NoteSong | null
+    completely_anonymous?: boolean
+    tagged_usernames?: string[]
+  }) => apiRequest<OpinionItem>('/weekly-thoughts', { method: 'POST', body: JSON.stringify(payload) }),
   updateWeeklyThought: (
     id: string,
-    payload: { title?: string; content?: string; note_color?: string; week_label?: string; song?: NoteSong | null },
+    payload: {
+      title?: string
+      content?: string
+      note_color?: string
+      week_label?: string
+      song?: NoteSong | null
+      completely_anonymous?: boolean
+      tagged_usernames?: string[]
+    },
   ) => apiRequest<OpinionItem>(`/weekly-thoughts/${id}`, { method: 'PATCH', body: JSON.stringify(payload) }),
   searchSongs: (q: string, source?: 'youtube' | 'itunes') =>
     apiRequest<{

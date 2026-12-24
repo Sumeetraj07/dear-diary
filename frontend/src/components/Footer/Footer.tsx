@@ -20,6 +20,9 @@ export function Footer() {
           <Link to="/explore" className="hover:text-[#227DFF] transition-colors">
             Explore
           </Link>
+          <Link to="/privacy" className="hover:text-[#227DFF] transition-colors">
+            Privacy Policy
+          </Link>
           {user ? (
             <>
               <Link to="/opinions" className="hover:text-[#227DFF] transition-colors">

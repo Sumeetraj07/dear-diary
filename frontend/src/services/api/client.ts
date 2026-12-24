@@ -1,5 +1,50 @@
 const API_BASE = (import.meta.env.VITE_API_BASE_URL as string | undefined)?.replace(/\/$/, '') || '/api/v1'
 const TOKEN_KEY = 'dd_access_token'
+const ACCOUNTS_KEY = 'dd_saved_accounts'
+
+export interface SavedAccountSession {
+  id: string
+  username: string
+  display_name: string
+  avatar_url?: string | null
+  token: string
+}
+
+export function getSavedAccounts(): SavedAccountSession[] {
+  try {
+    const raw = localStorage.getItem(ACCOUNTS_KEY)
+    if (!raw) return []
+    const parsed = JSON.parse(raw)
+    if (!Array.isArray(parsed)) return []
+    return parsed.filter(
+      (x): x is SavedAccountSession =>
+        Boolean(x && typeof x.id === 'string' && typeof x.username === 'string' && typeof x.token === 'string'),
+    )
+  } catch {
+    return []
+  }
+}
+
+export function saveAccountSession(session: SavedAccountSession): SavedAccountSession[] {
+  const existing = getSavedAccounts().filter((a) => a.id !== session.id)
+  const next = [session, ...existing].slice(0, 8)
+  try {
+    localStorage.setItem(ACCOUNTS_KEY, JSON.stringify(next))
+  } catch {
+    // ignore storage errors
+  }
+  return next
+}
+
+export function removeAccountSession(userId: string): SavedAccountSession[] {
+  const next = getSavedAccounts().filter((a) => a.id !== userId)
+  try {
+    localStorage.setItem(ACCOUNTS_KEY, JSON.stringify(next))
+  } catch {
+    // ignore storage errors
+  }
+  return next
+}
 
 export class ApiError extends Error {
   status: number

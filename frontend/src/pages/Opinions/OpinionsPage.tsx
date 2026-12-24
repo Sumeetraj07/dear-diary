@@ -64,6 +64,8 @@ export function OpinionsPage() {
     publishNow: boolean
     newFiles: File[]
     song: NoteSong | null
+    completely_anonymous: boolean
+    tagged_usernames: string[]
   }) => {
     setSaving(true)
     try {
@@ -74,6 +76,8 @@ export function OpinionsPage() {
           content: data.content,
           note_color: data.note_color,
           song: data.song,
+          completely_anonymous: data.completely_anonymous,
+          tagged_usernames: data.tagged_usernames,
         })
         if (data.publishNow && updated.status !== 'published') {
           updated = await api.publishOpinion(updated.id)
@@ -89,6 +93,8 @@ export function OpinionsPage() {
           content: data.content,
           note_color: data.note_color,
           song: data.song,
+          completely_anonymous: data.completely_anonymous,
+          tagged_usernames: data.tagged_usernames,
         })
         savedId = created.id
         if (data.newFiles.length > 0) {
