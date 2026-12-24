@@ -42,6 +42,7 @@ export function ProfilePage() {
 
   const [deleteOpen, setDeleteOpen] = useState(false)
   const [deletePassword, setDeletePassword] = useState('')
+  const [deleteConfirmUsername, setDeleteConfirmUsername] = useState('')
   const [deleteError, setDeleteError] = useState<string | null>(null)
   const [deleting, setDeleting] = useState(false)
 
@@ -98,14 +99,23 @@ export function ProfilePage() {
 
   const handleDeleteAccount = async (e: FormEvent) => {
     e.preventDefault()
-    if (!deletePassword) {
+    const requiresPassword = user?.has_password !== false
+    if (requiresPassword && !deletePassword) {
       setDeleteError('Please enter your password to confirm deletion.')
+      return
+    }
+    if (!requiresPassword && deleteConfirmUsername.trim().replace(/^@+/, '').toLowerCase() !== user?.username.toLowerCase()) {
+      setDeleteError(`Please type your exact username (${user?.username}) to confirm.`)
       return
     }
     setDeleting(true)
     setDeleteError(null)
     try {
-      await api.deleteAccount(deletePassword)
+      await api.deleteAccount(
+        requiresPassword
+          ? { password: deletePassword }
+          : { confirm_username: deleteConfirmUsername.trim() },
+      )
       await logout()
       showToast('Your account has been permanently deleted.', 'info')
       navigate('/', { replace: true })
@@ -546,6 +556,7 @@ export function ProfilePage() {
             type="button"
             onClick={() => {
               setDeletePassword('')
+              setDeleteConfirmUsername('')
               setDeleteError(null)
               setDeleteOpen(true)
             }}
@@ -593,25 +604,44 @@ export function ProfilePage() {
 
               <p className="text-xs sm:text-sm text-[#374151] leading-relaxed">
                 This will permanently remove <strong>@{user?.username}</strong> and all of your
-                writings, stories, pages, photos, and connections. Enter your current password to
-                confirm.
+                writings, stories, pages, photos, and connections.{' '}
+                {user?.has_password === false
+                  ? `Type your username (${user?.username}) to confirm.`
+                  : 'Enter your current password to confirm.'}
               </p>
 
-              <div>
-                <label htmlFor="delete-pw" className="block text-xs font-bold text-[#111827] mb-1">
-                  Current password
-                </label>
-                <input
-                  id="delete-pw"
-                  type="password"
-                  required
-                  autoComplete="current-password"
-                  value={deletePassword}
-                  onChange={(e) => setDeletePassword(e.target.value)}
-                  placeholder="Enter your password"
-                  className="dd-input text-sm"
-                />
-              </div>
+              {user?.has_password === false ? (
+                <div>
+                  <label htmlFor="delete-uname" className="block text-xs font-bold text-[#111827] mb-1">
+                    Type <span className="text-[#991B1B]">{user?.username}</span> to confirm
+                  </label>
+                  <input
+                    id="delete-uname"
+                    type="text"
+                    required
+                    value={deleteConfirmUsername}
+                    onChange={(e) => setDeleteConfirmUsername(e.target.value)}
+                    placeholder={user?.username}
+                    className="dd-input text-sm"
+                  />
+                </div>
+              ) : (
+                <div>
+                  <label htmlFor="delete-pw" className="block text-xs font-bold text-[#111827] mb-1">
+                    Current password
+                  </label>
+                  <input
+                    id="delete-pw"
+                    type="password"
+                    required
+                    autoComplete="current-password"
+                    value={deletePassword}
+                    onChange={(e) => setDeletePassword(e.target.value)}
+                    placeholder="Enter your password"
+                    className="dd-input text-sm"
+                  />
+                </div>
+              )}
 
               {deleteError && (
                 <p className="text-xs font-bold text-[#991B1B] bg-[#FEE2E2] border border-[#991B1B] rounded-lg px-3 py-2">

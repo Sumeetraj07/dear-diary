@@ -6,6 +6,7 @@ import { useToast } from '../../context/ToastContext'
 import { useDebounce } from '../../hooks/useDebounce'
 import { api } from '../../services/api'
 import { validateUsernameLocal } from '../../utils/validation'
+import { GoogleSignInButton } from '../../components/Auth/GoogleSignInButton'
 
 export function RegisterPage() {
   const { register } = useAuth()
@@ -211,6 +212,12 @@ export function RegisterPage() {
             <UserPlus className="w-4 h-4" />
             {submitting ? 'Creating account...' : 'Create account'}
           </button>
+
+          <GoogleSignInButton
+            mode="signup"
+            inviteToken={inviteToken}
+            onSuccess={() => navigate('/dashboard', { replace: true })}
+          />
 
           <p className="text-center text-[11px] text-[#4B5563] leading-relaxed">
             By creating an account, you agree to our{' '}

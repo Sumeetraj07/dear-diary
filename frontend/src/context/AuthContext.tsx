@@ -8,7 +8,7 @@ import {
   setStoredToken,
   type SavedAccountSession,
 } from '../services/api/client'
-import type { UserMe } from '../types'
+import type { AuthResponse, UserMe } from '../types'
 
 interface AuthContextValue {
   user: UserMe | null
@@ -23,6 +23,7 @@ interface AuthContextValue {
     display_name: string
     invite_token?: string
   }) => Promise<UserMe>
+  applyAuthSession: (res: AuthResponse) => UserMe
   logout: () => Promise<void>
   switchAccount: (userId: string) => void
   forgetAccount: (userId: string) => void
@@ -110,6 +111,21 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     [],
   )
 
+  const applyAuthSession = useCallback((res: AuthResponse) => {
+    setStoredToken(res.access_token)
+    setUser(res.user)
+    setSavedAccounts(
+      saveAccountSession({
+        id: res.user.id,
+        username: res.user.username,
+        display_name: res.user.display_name,
+        avatar_url: res.user.avatar_url || null,
+        token: res.access_token,
+      }),
+    )
+    return res.user
+  }, [])
+
   const logout = useCallback(async () => {
     try {
       await api.logout()
@@ -152,6 +168,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         refreshUser,
         login,
         register,
+        applyAuthSession,
         logout,
         switchAccount,
         forgetAccount,

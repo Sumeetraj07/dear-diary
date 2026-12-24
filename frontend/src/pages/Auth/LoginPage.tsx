@@ -3,6 +3,7 @@ import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-do
 import { ArrowLeft, LogIn, User, X } from 'lucide-react'
 import { useAuth } from '../../context/AuthContext'
 import { useToast } from '../../context/ToastContext'
+import { GoogleSignInButton } from '../../components/Auth/GoogleSignInButton'
 
 export function LoginPage() {
   const { user, savedAccounts, login, switchAccount, forgetAccount } = useAuth()
@@ -144,6 +145,11 @@ export function LoginPage() {
             <LogIn className="w-4 h-4" />
             {submitting ? 'Signing in...' : isAddingAccount ? 'Sign in & add account' : 'Log in'}
           </button>
+
+          <GoogleSignInButton
+            mode="signin"
+            onSuccess={() => navigate(from, { replace: true })}
+          />
 
           <p className="text-center text-sm text-[#374151] pt-2">
             New to Dear Diary?{' '}

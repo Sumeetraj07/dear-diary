@@ -6,6 +6,7 @@ export interface WorkerBindings extends Env {
   MEDIA_SIGNING_SECRET?: string
   FRONTEND_URL?: string
   YOUTUBE_API_KEY?: string
+  GOOGLE_CLIENT_ID?: string
 }
 
 export interface ProfileRow {
@@ -13,6 +14,7 @@ export interface ProfileRow {
   username: string
   display_name: string
   email: string | null
+  google_sub?: string | null
   avatar_path: string | null
   bio: string
   friends_only_sharing: number
@@ -213,14 +215,19 @@ export async function requireAuth(c: Context<AppContext>, next: Next) {
 }
 
 export async function serializeMe(env: WorkerBindings, user: ProfileRow) {
-  const avatar_url = user.avatar_path
-    ? await signMediaUrl(env, {
-        storagePath: user.avatar_path,
-        viewerId: user.id,
-        contentType: 'avatar',
-        contentId: user.id,
-      })
-    : null
+  const [avatar_url, credRow] = await Promise.all([
+    user.avatar_path
+      ? signMediaUrl(env, {
+          storagePath: user.avatar_path,
+          viewerId: user.id,
+          contentType: 'avatar',
+          contentId: user.id,
+        })
+      : Promise.resolve(null),
+    env.DB.prepare('SELECT 1 AS ok FROM local_credentials WHERE profile_id = ?')
+      .bind(user.id)
+      .first<{ ok: number }>(),
+  ])
   return {
     id: user.id,
     username: user.username,
@@ -229,6 +236,7 @@ export async function serializeMe(env: WorkerBindings, user: ProfileRow) {
     avatar_url,
     bio: user.bio,
     friends_only_sharing: Boolean(user.friends_only_sharing),
+    has_password: Boolean(credRow),
     created_at: user.created_at,
   }
 }

@@ -21,6 +21,7 @@ export interface UserMe {
   avatar_url?: string | null
   bio: string
   friends_only_sharing: boolean
+  has_password?: boolean
   created_at: string
 }
 

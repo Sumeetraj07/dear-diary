@@ -56,11 +56,34 @@ export const api = {
   searchUsers: (q: string, excludeSelf = true) =>
     apiRequest<PublicProfile[]>(`/users/search?q=${encodeURIComponent(q)}&exclude_self=${excludeSelf}`),
   getUserProfile: (username: string) => apiRequest<PublicProfile>(`/users/${encodeURIComponent(username)}`),
-  deleteAccount: (password: string) =>
+  deleteAccount: (payload: { password?: string; confirm_username?: string }) =>
     apiRequest<{ message: string }>('/auth/me', {
       method: 'DELETE',
-      body: JSON.stringify({ password }),
+      body: JSON.stringify(payload),
     }),
+  authConfig: () =>
+    apiRequest<{
+      app_name: string
+      auth_backend: string
+      storage_backend: string
+      max_upload_size_mb: number
+      google_client_id: string | null
+    }>('/auth/config'),
+  googleAuth: (payload: {
+    credential: string
+    username?: string
+    display_name?: string
+    invite_token?: string
+  }) =>
+    apiRequest<
+      | (AuthResponse & { status: 'ok' })
+      | {
+          status: 'needs_username'
+          email: string
+          suggested_name: string
+          suggested_username: string
+        }
+    >('/auth/google', { method: 'POST', body: JSON.stringify(payload) }),
   listBlockedUsers: () => apiRequest<{ items: BlockedUserItem[] }>('/users/blocks'),
   blockUser: (username: string) =>
     apiRequest<{ message: string }>(`/users/${encodeURIComponent(username)}/block`, {

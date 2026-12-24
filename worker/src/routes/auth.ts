@@ -7,6 +7,7 @@ import {
   verifyPassword,
 } from '../crypto'
 import { deleteMediaBlobs } from '../media_store'
+import { verifyGoogleIdToken } from '../google_auth'
 import {
   ApiError,
   getJwtSecret,
@@ -28,7 +29,169 @@ authRoutes.get('/config', (c) => {
     auth_backend: 'cloudflare-d1',
     storage_backend: 'cloudflare-d1',
     max_upload_size_mb: Number(c.env.MAX_UPLOAD_SIZE_MB || '4'),
+    google_client_id: (c.env.GOOGLE_CLIENT_ID || '').trim() || null,
   })
+})
+
+function suggestUsernameFromEmail(email: string): string {
+  const base = (email.split('@')[0] || 'writer')
+    .toLowerCase()
+    .replace(/[^a-z0-9_]/g, '_')
+    .replace(/_+/g, '_')
+    .replace(/^_+|_+$/g, '')
+    .slice(0, 18)
+  return base.length >= 3 ? base : `${base || 'diary'}_user`
+}
+
+authRoutes.post('/google', async (c) => {
+  const clientId = (c.env.GOOGLE_CLIENT_ID || '').trim()
+  if (!clientId) {
+    throw new ApiError(503, 'google_auth_unconfigured', 'Google Sign-In is not configured yet.')
+  }
+
+  const body = await readJsonBody<{
+    credential?: string
+    username?: string
+    display_name?: string
+    invite_token?: string
+  }>(c)
+  const credential = typeof body.credential === 'string' ? body.credential.trim() : ''
+  if (!credential) {
+    throw new ApiError(400, 'missing_credential', 'Google sign-in credential is required.')
+  }
+
+  const g = await verifyGoogleIdToken(credential, clientId)
+  const db = c.env.DB
+
+  // 1. Existing user matched by google_sub
+  let profile = await db
+    .prepare('SELECT * FROM profiles WHERE google_sub = ?')
+    .bind(g.sub)
+    .first<ProfileRow>()
+
+  // 2. Existing user matched by verified email -> safely link google_sub
+  if (!profile) {
+    const byEmail = await db
+      .prepare('SELECT * FROM profiles WHERE lower(email) = ?')
+      .bind(g.email)
+      .first<ProfileRow>()
+    if (byEmail) {
+      if (byEmail.google_sub && byEmail.google_sub !== g.sub) {
+        throw new ApiError(409, 'google_link_conflict', 'This email is already linked to a different Google account.')
+      }
+      await db
+        .prepare('UPDATE profiles SET google_sub = ?, updated_at = ? WHERE id = ?')
+        .bind(g.sub, nowIso(), byEmail.id)
+        .run()
+      profile = (await db.prepare('SELECT * FROM profiles WHERE id = ?').bind(byEmail.id).first<ProfileRow>())!
+    }
+  }
+
+  if (profile) {
+    const { token, expiresAt } = await signJwt(
+      { sub: profile.id, username: profile.username, iss: 'dear-diary', type: 'access' },
+      getJwtSecret(c.env),
+      7 * 24 * 60 * 60,
+    )
+    return c.json({
+      status: 'ok',
+      access_token: token,
+      token_type: 'bearer',
+      expires_at: expiresAt,
+      user: await serializeMe(c.env, profile),
+    })
+  }
+
+  // 3. Brand-new Google user -> ask for unique @username first before creating profile
+  const requestedUsername = typeof body.username === 'string' ? body.username.trim() : ''
+  if (!requestedUsername) {
+    const rawSuggestion = suggestUsernameFromEmail(g.email)
+    const taken = await db
+      .prepare('SELECT id FROM profiles WHERE lower(username) = ?')
+      .bind(rawSuggestion)
+      .first()
+    const suggested = taken
+      ? `${rawSuggestion.slice(0, 19)}_${Math.floor(100 + Math.random() * 899)}`
+      : rawSuggestion
+    return c.json({
+      status: 'needs_username',
+      email: g.email,
+      suggested_name: g.name,
+      suggested_username: suggested,
+    })
+  }
+
+  const uCheck = validateUsernameFormat(requestedUsername)
+  if (!uCheck.ok) {
+    throw new ApiError(400, 'invalid_username', uCheck.reason || 'Invalid username.')
+  }
+  const dup = await db
+    .prepare('SELECT id FROM profiles WHERE lower(username) = ?')
+    .bind(uCheck.username)
+    .first()
+  if (dup) {
+    throw new ApiError(409, 'username_taken', 'This username is already taken. Please choose another.')
+  }
+
+  const displayName = (
+    typeof body.display_name === 'string' && body.display_name.trim()
+      ? body.display_name.trim()
+      : g.name
+  ).slice(0, 80)
+  const id = crypto.randomUUID()
+  const now = nowIso()
+
+  await db
+    .prepare(
+      `INSERT INTO profiles (id, username, display_name, email, google_sub, bio, friends_only_sharing, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, '', 0, ?, ?)`,
+    )
+    .bind(id, uCheck.username, displayName, g.email, g.sub, now, now)
+    .run()
+
+  // Connect invite if supplied
+  if (typeof body.invite_token === 'string' && body.invite_token.trim()) {
+    const inv = await db
+      .prepare(
+        'SELECT id, inviter_id, used_by, expires_at FROM invite_links WHERE token = ?',
+      )
+      .bind(body.invite_token.trim())
+      .first<{ id: string; inviter_id: string; used_by: string | null; expires_at: string }>()
+    if (inv && !inv.used_by && inv.expires_at > now && inv.inviter_id !== id) {
+      await db.batch([
+        db
+          .prepare('UPDATE invite_links SET used_by = ?, used_at = ? WHERE id = ?')
+          .bind(id, now, inv.id),
+        db
+          .prepare(
+            'INSERT OR IGNORE INTO friendships (id, user_id, friend_id, created_at) VALUES (?, ?, ?, ?)',
+          )
+          .bind(crypto.randomUUID(), inv.inviter_id, id, now),
+        db
+          .prepare(
+            'INSERT OR IGNORE INTO friendships (id, user_id, friend_id, created_at) VALUES (?, ?, ?, ?)',
+          )
+          .bind(crypto.randomUUID(), id, inv.inviter_id, now),
+      ])
+    }
+  }
+
+  const created = (await db.prepare('SELECT * FROM profiles WHERE id = ?').bind(id).first<ProfileRow>())!
+  const { token, expiresAt } = await signJwt(
+    { sub: created.id, username: created.username, iss: 'dear-diary', type: 'access' },
+    getJwtSecret(c.env),
+    7 * 24 * 60 * 60,
+  )
+  return c.json(
+    {
+      status: 'ok',
+      access_token: token,
+      token_type: 'bearer',
+      expires_at: expiresAt,
+      user: await serializeMe(c.env, created),
+    },
+    201,
+  )
 })
 
 authRoutes.get('/check-username', async (c) => {
@@ -314,19 +477,35 @@ authRoutes.patch('/me', requireAuth, async (c) => {
 
 authRoutes.delete('/me', requireAuth, async (c) => {
   const user = c.get('user')
-  const body = await readJsonBody<{ password?: string }>(c)
-  const password = typeof body.password === 'string' ? body.password : ''
-  if (!password) {
-    throw new ApiError(400, 'password_required', 'Please enter your password to delete your account.')
-  }
+  const body = await readJsonBody<{ password?: string; confirm_username?: string }>(c)
 
   const cred = await c.env.DB.prepare(
     'SELECT password_hash FROM local_credentials WHERE profile_id = ?',
   )
     .bind(user.id)
     .first<{ password_hash: string }>()
-  if (!cred || !(await verifyPassword(password, cred.password_hash))) {
-    throw new ApiError(401, 'invalid_password', 'Incorrect password. Account was not deleted.')
+
+  if (cred) {
+    const password = typeof body.password === 'string' ? body.password : ''
+    if (!password) {
+      throw new ApiError(400, 'password_required', 'Please enter your password to delete your account.')
+    }
+    if (!(await verifyPassword(password, cred.password_hash))) {
+      throw new ApiError(401, 'invalid_password', 'Incorrect password. Account was not deleted.')
+    }
+  } else {
+    // Google-only accounts have no password: require exact @username confirmation.
+    const typed =
+      typeof body.confirm_username === 'string'
+        ? body.confirm_username.trim().replace(/^@+/, '').toLowerCase()
+        : ''
+    if (typed !== user.username.toLowerCase()) {
+      throw new ApiError(
+        400,
+        'confirm_required',
+        `Please type your username (${user.username}) to confirm account deletion.`,
+      )
+    }
   }
 
   const db = c.env.DB
